@@ -767,20 +767,15 @@ export function parseArena(data) {
 //   1. hiddenModelIds 同时匹配 model_id 与 candidate_id（它两种都混着放），排除未发布模型；
 //   2. product_kind === "bot" 排除外部产品评测（grok-bot、dot 两条，评测对象是产品不是模型）；
 //   3. listing_replaces 指向的那条是旧配置（被本条顶掉），剔旧的、留新的。
-// 剩下的按 model_id 分组，每组取总分最高的那条，等价于站点
+// 剩下的按 model_id 分组，每组取源站总分最高的那条，等价于站点
 // "Each model defaults to its highest-scoring complete configuration"。
+// 分数直接采信源站的 overall_score，不再按五轴权重自算：源站自己的榜单
+// 已经把它展示为有效分（含缺轴的降级分），重算会制造一套不同的排名。
 const MODELDIAL_DATA_URL = "https://modeldial.com/data/overview.json";
 export function parseModelDial(doc) {
   const snapshot = doc?.snapshot?.entries;
   if (!Array.isArray(snapshot))
     throw new Error("ModelDial 数据格式变化：快照条目不是数组");
-  const weights = doc?.qualityScores?.weights;
-  if (!weights || !Object.keys(weights).length)
-    throw new Error("ModelDial 数据格式变化：缺少五轴权重");
-  const axes = Object.keys(weights);
-  const total = axes.reduce((sum, axis) => sum + Number(weights[axis]), 0);
-  if (!Number.isFinite(total) || total <= 0)
-    throw new Error("ModelDial 数据格式变化：五轴权重不是正数");
   const hidden = new Set(doc.hiddenModelIds ?? []);
   const names = doc.displayNames ?? {};
   // listing_replaces 指「本条顶掉的那条旧 route」，要剔的是被顶掉的，不是声明的这条。
@@ -795,21 +790,13 @@ export function parseModelDial(doc) {
     if (hidden.has(entry.model_id) || hidden.has(entry.candidate_id)) continue;
     if (entry.product_kind === "bot") continue;
     if (replaced.has(entry.candidate_id)) continue;
-    // 轴分必须是数字：null/缺失会让 Number() 变 0，等于凭空造一个满分偏低的假条目。
-    const scores = axes.map((axis) => entry[`${axis}_score`]);
+    // 没有源站总分的条目无法进入源站榜单，也不替它补算。
     if (
-      scores.some(
-        (score) => typeof score !== "number" || !Number.isFinite(score),
-      )
+      typeof entry.overall_score !== "number" ||
+      !Number.isFinite(entry.overall_score)
     )
       continue;
-    // 按站点声明的权重自算总分：与站点展示的 overall_score 的偏差中位 0.003 分，
-    // 个别条目最大 0.29 分（站点把四舍五入写进了 published_at 那次快照）。
-    const overall =
-      scores.reduce(
-        (sum, score, i) => sum + score * Number(weights[axes[i]]),
-        0,
-      ) / total;
+    const overall = entry.overall_score;
     const id = String(entry.model_id ?? "");
     if (!id) continue;
     const current = best.get(id);

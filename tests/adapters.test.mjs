@@ -798,21 +798,12 @@ test("Arena download failures and corrupted files fail clearly instead of invent
   }
 });
 
-// ModelDial：站点 Coding 榜的客户端数据源是 overview.json，分数按 qualityScores.weights
-// 五轴加权自算（站点不直接给总分），未发布模型与 bot 条目必须剔掉。
+// ModelDial：站点 Coding 榜的客户端数据源是 overview.json，分数直接采信
+// 源站公布的 overall_score；未发布模型与 bot 条目必须剔掉。
 const modelDialDoc = (overrides = {}) => ({
   displayNames: { "anthropic/claude-fable-5.2": "Claude Fable 5.2" },
   hiddenModelIds: ["union-alpha", "qwen4-max-preview"],
   ...(overrides.metrics ? { metrics: overrides.metrics } : {}),
-  qualityScores: {
-    weights: {
-      backend: 30,
-      frontend: 15,
-      knowledge: 25,
-      aesthetic: 15,
-      maintainability: 15,
-    },
-  },
   snapshot: {
     published_at: "2026-11-23T08:34:44.710Z",
     batch_id: "overall-abc",
@@ -826,6 +817,7 @@ const modelDialDoc = (overrides = {}) => ({
         knowledge_score: 80,
         aesthetic_score: 90,
         maintainability_score: 70,
+        overall_score: 68,
       },
       // 同模型另一档位，分数更低 → 应被最高分配置顶掉
       {
@@ -837,6 +829,7 @@ const modelDialDoc = (overrides = {}) => ({
         knowledge_score: 40,
         aesthetic_score: 50,
         maintainability_score: 30,
+        overall_score: 34,
       },
       // 未发布模型，站点自己也藏着 → 不入榜
       {
@@ -847,6 +840,7 @@ const modelDialDoc = (overrides = {}) => ({
         knowledge_score: 99,
         aesthetic_score: 99,
         maintainability_score: 99,
+        overall_score: 99,
       },
       // 外部产品（bot）评估，不是模型 → 不入榜
       {
@@ -857,44 +851,59 @@ const modelDialDoc = (overrides = {}) => ({
         knowledge_score: 99,
         aesthetic_score: 99,
         maintainability_score: 99,
+        overall_score: 99,
       },
       ...(overrides.extraEntries ?? []),
     ],
   },
 });
 
-test("ModelDial: 五轴加权自算总分，每模型只留最高分配置", () => {
+test("ModelDial: 直接采信源站总分，每模型只留最高分配置", () => {
   const r = parseModelDial(modelDialDoc());
   assert.equal(r.rows.length, 1);
   const row = r.rows[0];
   assert.equal(row.name, "Claude Fable 5.2");
   assert.equal(row.configuration, "xhigh");
   assert.equal(row.source, "modeldial");
-  // 60*0.30 + 40*0.15 + 80*0.25 + 90*0.15 + 70*0.15 = 68
   assert.equal(row.score, 68);
   assert.equal(r.sourceDate, "2026-11-23");
   assert.equal(r.releaseKey, "overall-abc");
 });
 
-test("ModelDial: 缺轴、权重为空、结构漂移都必须明确报错，不产出半条数据", () => {
-  // 轴分是 null：Number(null) 会变 0，等于凭空把这条 68 分改成 58 分的假条目，
-  // 必须整条剔掉，让同模型剩下的档位顶上，而不是照收
+test("ModelDial: 缺轴但有源站总分照样保留，无源站总分的条目跳过", () => {
+  // Step 5 的 knowledge_score 为 null，但源站仍公布三大维度总评 55.08；
+  // 不能因为缺一个轴就把整条删掉。
   const nullAxis = modelDialDoc();
   nullAxis.snapshot.entries[0].maintainability_score = null;
+  nullAxis.snapshot.entries[0].overall_score = 55.08;
   const kept = parseModelDial(nullAxis);
   assert.equal(kept.rows.length, 1);
-  assert.equal(kept.rows[0].configuration, "low");
-  assert.equal(kept.rows[0].score, 34);
-  const noWeights = modelDialDoc();
-  noWeights.qualityScores.weights = {};
-  assert.throws(() => parseModelDial(noWeights), /权重/);
+  assert.equal(kept.rows[0].configuration, "xhigh");
+  assert.equal(kept.rows[0].score, 55.08);
+  // 完整五轴但没有源站总分的条目也不替它补算
+  const noOverall = modelDialDoc({
+    extraEntries: [
+      {
+        model_id: "meta/llama-5-70b",
+        candidate_id: "openrouter:meta/llama-5-70b:default",
+        backend_score: 50,
+        frontend_score: 50,
+        knowledge_score: 50,
+        aesthetic_score: 50,
+        maintainability_score: 50,
+      },
+    ],
+  });
+  assert.deepEqual(
+    parseModelDial(noOverall).rows.map((row) => row.name),
+    ["Claude Fable 5.2"],
+  );
   const noEntries = modelDialDoc();
   delete noEntries.snapshot.entries;
   assert.throws(() => parseModelDial(noEntries), /ModelDial/);
-  // 权重总和为 0 会让除法出 NaN，必须先挡掉
-  const zeroWeights = modelDialDoc();
-  zeroWeights.qualityScores.weights = { backend: 0, frontend: 0 };
-  assert.throws(() => parseModelDial(zeroWeights), /权重/);
+  const allUnscored = modelDialDoc();
+  for (const entry of allUnscored.snapshot.entries) delete entry.overall_score;
+  assert.throws(() => parseModelDial(allUnscored), /没有可排名条目/);
 });
 
 test("ModelDial: 新 route 顶掉旧 route 的条目仍按最高分取，且不会重复计入", () => {
@@ -910,6 +919,7 @@ test("ModelDial: 新 route 顶掉旧 route 的条目仍按最高分取，且不�
         knowledge_score: 50,
         aesthetic_score: 50,
         maintainability_score: 50,
+        overall_score: 50,
       },
       // 被顶掉的旧 route：即使分数更高也不算数
       {
@@ -921,6 +931,7 @@ test("ModelDial: 新 route 顶掉旧 route 的条目仍按最高分取，且不�
         knowledge_score: 99,
         aesthetic_score: 99,
         maintainability_score: 99,
+        overall_score: 99,
       },
     ],
   });
@@ -947,6 +958,7 @@ test("ModelDial: hiddenModelIds 混放两种形态，按 model_id 与 candidate_
         knowledge_score: 99,
         aesthetic_score: 99,
         maintainability_score: 99,
+        overall_score: 99,
       },
     ],
   });

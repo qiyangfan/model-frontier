@@ -43,6 +43,7 @@ import {
   ClockCircleOutlined,
   LinkOutlined,
 } from "@ant-design/icons";
+import { canonicalCreator } from "../shared/creators.mjs";
 import Chart from "./Chart.jsx";
 import {
   NAMES,
@@ -99,7 +100,8 @@ const stored = (key = "frontier:preferences") => {
 const splitCreators = (value) =>
   String(value ?? "")
     .split("|")
-    .filter(Boolean);
+    .filter(Boolean)
+    .map(canonicalCreator);
 const compareComposite = compareNullableScores((r) => r.composite);
 const compareAuxiliary = compareNullableScores((r) => r.auxiliary);
 // 帕累托厂商快选 chips：多选叠加、再次点击反选，与上方搜索框互相独立（合并命中）。
@@ -1128,7 +1130,7 @@ function App() {
               </em>
             </strong>
             <span className="text-[10px] text-[#8b9aa5] max-1180:text-[9px] max-760:text-[8px] max-760:leading-[1.6] max-760:block">
-              五个来源均披露有效总分
+              六个来源均披露有效总分
             </span>
           </div>
         </section>

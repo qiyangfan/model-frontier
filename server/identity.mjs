@@ -1,3 +1,4 @@
+import { canonicalCreator } from "../shared/creators.mjs";
 import { selectRepresentative } from "../shared/representatives.mjs";
 // Model-family keys remove inference settings, while preserving releases/dates.
 // This is a name grammar, not a list of permitted models. Unknown families stay visible.
@@ -19,6 +20,35 @@ export function familyKey(name) {
     .replace(/^muse[- ]wonder[- ]1\.0$/, "muse wonder");
   return s.replace(/[^a-z0-9]/g, "");
 }
+// 跨源别名：厂商名只在「去掉前缀后的名字确实出现在别的来源」时才算前缀。
+// 例：AA 叫 Tencent Hy4，其他三榜叫 Hy4；而 Mistral Large 4 的 Mistral 是模型名
+// 的一部分，去掉后反而对不上，所以保留原名。
+export function familyIndex(...snapshots) {
+  const index = new Map();
+  for (const sources of snapshots)
+    for (const [source, snapshot] of Object.entries(sources ?? {}))
+      for (const row of snapshot.rows ?? []) {
+        const key = familyKey(row.name);
+        if (!key) continue;
+        if (!index.has(key)) index.set(key, new Set());
+        index.get(key).add(source);
+      }
+  return index;
+}
+export function resolveFamilyKey(name, creator, source, index) {
+  const key = familyKey(name);
+  const prefix = typeof creator === "string" ? creator.trim() : "";
+  if (!key || !index || prefix.length < 3) return key;
+  const fullName = String(name ?? "");
+  if (!fullName.toLowerCase().startsWith(prefix.toLowerCase())) return key;
+  const alias = familyKey(
+    fullName.slice(prefix.length).replace(/^[\s:_-]+/, ""),
+  );
+  if (!alias || alias === key) return key;
+  const usedElsewhere = (candidate) =>
+    [...(index.get(candidate) ?? [])].some((s) => s !== source);
+  return !usedElsewhere(key) && usedElsewhere(alias) ? alias : key;
+}
 export function licenseState(license) {
   if (!license) return null;
   if (/proprietary|closed/i.test(license)) return false;
@@ -31,14 +61,19 @@ export function licenseState(license) {
   return null;
 }
 export function aggregate(sources) {
+  const index = familyIndex(sources);
   const groups = new Map();
   for (const [source, snapshot] of Object.entries(sources))
     for (const row of snapshot.rows ?? []) {
-      const key = familyKey(row.name);
+      const key = resolveFamilyKey(row.name, row.creator, source, index);
       if (!key) continue;
       if (!groups.has(key)) groups.set(key, { id: key, records: {} });
       const group = groups.get(key);
-      (group.records[source] ??= []).push({ ...row, source });
+      (group.records[source] ??= []).push({
+        ...row,
+        source,
+        creator: canonicalCreator(row.creator),
+      });
     }
   return [...groups.values()]
     .map((g) => {

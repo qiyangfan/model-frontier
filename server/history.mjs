@@ -1,12 +1,13 @@
 import { readFile, writeFile, rename, mkdir } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { familyKey } from "./identity.mjs";
+import { familyIndex, resolveFamilyKey } from "./identity.mjs";
 import { SCORE_SOURCES as SOURCES } from "../shared/sources.mjs";
 export const HISTORY_LIMIT = 60;
 const FIELDS = [
   "name",
   "configuration",
+  "creator",
   "rawId",
   "score",
   "costTask",
@@ -70,6 +71,7 @@ function signature(sources) {
     .digest("hex");
 }
 export function diffSnapshots(before, after) {
+  const index = familyIndex(before, after);
   const items = [];
   for (const source of SOURCES) {
     const oldRows = new Map(
@@ -91,7 +93,7 @@ export function diffSnapshots(before, after) {
       items.push({
         id: JSON.stringify([source, key]),
         source,
-        modelId: familyKey(row.name),
+        modelId: resolveFamilyKey(row.name, row.creator, source, index),
         name: row.name,
         type: changeType(old, next),
         fields,
@@ -250,11 +252,16 @@ export function createHistoryStore(
       (recordId
         ? history.records.find((r) => r.id === recordId)
         : history.records.at(-1)) ?? null;
+    const index = selected ? familyIndex(selected.sources) : new Map();
     const observations =
       selected && modelId
         ? Object.entries(selected.sources).flatMap(([source, s]) =>
             s.rows
-              .filter((r) => familyKey(r.name) === modelId)
+              .filter(
+                (r) =>
+                  resolveFamilyKey(r.name, r.creator, source, index) ===
+                  modelId,
+              )
               .map((r, i) => ({
                 ...r,
                 id: source + ":" + i,

@@ -121,6 +121,41 @@ test("retention keeps independent snapshots and model-specific raw observations"
   );
   assert.equal(history.view({ recordId: "unknown" }).selected, null);
 });
+test("history keeps creator so creator-prefixed rows resolve to the same model", async (t) => {
+  const { history } = await setup(t);
+  const snapshot = {
+    aa: {
+      fetchedAt: "2026-10-15T00:00:00Z",
+      rows: [
+        {
+          name: "Tencent Hy4",
+          configuration: "Hy4",
+          creator: "Tencent",
+          score: 34.5,
+        },
+      ],
+    },
+    vals: {
+      fetchedAt: "2026-10-15T00:00:00Z",
+      rows: [{ name: "Hy4", score: 57.8 }],
+    },
+  };
+  await history.load(snapshot);
+  assert.deepEqual(
+    history
+      .view({ modelId: "hy4" })
+      .selected.observations.map((r) => r.source)
+      .sort(),
+    ["aa", "vals"],
+  );
+  const next = structuredClone(snapshot);
+  next.aa.rows[0].score = 35;
+  await history.capture(next);
+  const changed = history.view({ modelId: "hy4" }).selected.items;
+  assert.equal(changed.length, 1);
+  assert.equal(changed[0].modelId, "hy4");
+  assert.equal(changed[0].source, "aa");
+});
 test("corrupted history is retained and clearly reported instead of overwritten", async (t) => {
   const { directory, history } = await setup(t);
   await writeFile(join(directory, "history.json"), "broken data");

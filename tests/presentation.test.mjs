@@ -7,7 +7,7 @@ import {
 } from "../src/presentation.mjs";
 
 test("colorFor：固定厂商恒同色且互不撞色，表外厂商稳定散列兜底", () => {
-  // 固定 10 家（VENDOR_CHIPS 全集）各得专属色——chip 色点、图上描边、浮层共用，
+  // 固定厂商（VENDOR_CHIPS 全集）各得专属色——chip 色点、图上描边、浮层共用，
   // 撞色会让两个厂商在图上无法区分
   const fixed = [
     "Anthropic",
@@ -18,6 +18,7 @@ test("colorFor：固定厂商恒同色且互不撞色，表外厂商稳定散列
     "DeepSeek",
     "Z AI",
     "Kimi",
+    "MiniMax",
     "StepFun",
     "Alibaba",
   ];

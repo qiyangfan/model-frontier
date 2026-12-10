@@ -352,13 +352,13 @@ export function Overview({
       <section className="portal-hero">
         <div>
           <div className="text-[9px] font-[650] tracking-[0.16em] text-[#668c86] max-760:text-[8px]">
-            FIVE SOURCES. ONE WORKSPACE.
+            SIX SOURCES. ONE WORKSPACE.
           </div>
           <h2 className="mt-[14px] mb-[10px] text-[28px] font-semibold leading-[1.45] tracking-[-0.04em] text-[#203e3b] max-1180:text-[25px] max-760:text-[24px]">
             从榜单，到你的模型选择
           </h2>
           <p className="m-0 max-w-[600px] text-[13px] leading-[1.95] text-[#5f7c77] max-760:text-[12px]">
-            先看能力排名，再核对任务表现、价格与配置。五个来源的证据并排呈现，每一个综合结论都能回到原始数据。
+            先看能力排名，再核对任务表现、价格与配置。六个来源的证据并排呈现，每一个综合结论都能回到原始数据。
           </p>
           <div className="hero-actions">
             <Button

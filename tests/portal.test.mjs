@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { analyze } from "../src/analysis.mjs";
 import { colorFor, FALLBACK_COLORS } from "../src/presentation.mjs";
 import { SCORE_SOURCES } from "../shared/sources.mjs";
+import { aggregate } from "../server/identity.mjs";
 import {
   VENDOR_CHIPS,
   compareNullableScores,
@@ -13,6 +14,7 @@ import {
   nativeRanking,
   rankedModels,
   sanitizeSelection,
+  searchOptions,
   vendorChipCounts,
 } from "../src/portal.mjs";
 
@@ -169,13 +171,8 @@ test("search treats spaces, hyphens and underscores as the same separator", () =
   );
 });
 test("multi-chip search helpers split, encode, match, and build deduplicated options", async () => {
-  const {
-    emptySearch,
-    searchTermsOf,
-    encodeSearchTerms,
-    matchesSearchText,
-    searchOptions,
-  } = await import("../src/portal.mjs");
+  const { emptySearch, searchTermsOf, encodeSearchTerms, matchesSearchText } =
+    await import("../src/portal.mjs");
   const s = emptySearch(" GPT-6.2 | | GPT-6.2 | qwen ");
   assert.deepEqual(s, { terms: ["GPT-6.2", "qwen"], draft: "" });
   assert.deepEqual(searchTermsOf({ terms: ["GPT-6.2"], draft: "qwen" }), [
@@ -225,6 +222,42 @@ test("single source ranking keeps active configurations and no cost requirement,
   assert.equal(rows[1].rank, 2);
   assert.equal(rows[1].costTask, null);
   assert.equal(rows[0].modelId, "family");
+});
+test("ModelDial ranking labels and search choices distinguish models with the same effort", () => {
+  const rows = nativeRanking(
+    [
+      model("Model A", { modeldial: { configuration: "high", score: 90 } }),
+      model("Model B", { modeldial: { configuration: "high", score: 80 } }),
+      model("Model C", { modeldial: { score: 70 } }),
+    ],
+    "modeldial",
+  );
+  const labels = ["Model A (high)", "Model B (high)", "Model C"];
+  assert.deepEqual(
+    rows.map((r) => r.configuration),
+    labels,
+  );
+  const options = searchOptions(rows, { includeCreator: false });
+  assert.deepEqual(
+    options.map((o) => o.value),
+    labels,
+  );
+  assert.deepEqual(filterModels(rows, { query: options[1].value }), [rows[1]]);
+  assert.deepEqual(filterModels(rows, { query: "high" }), rows.slice(0, 2));
+  assert.ok(nativeCsvExport(rows).includes('"Model B (high)"'));
+});
+test("Arena's lowercase MiniMax creator counts toward the vendor filter", () => {
+  const models = aggregate({
+    arena: { rows: [{ name: "Model A", score: 1200, creator: "minimax" }] },
+  });
+  const rows = nativeRanking(models, "arena");
+  assert.equal(models[0].creator, "MiniMax");
+  assert.equal(rows[0].creator, "MiniMax");
+  assert.equal(
+    vendorChipCounts(rows).find((chip) => chip.value === "MiniMax").count,
+    1,
+  );
+  assert.deepEqual(filterModels(rows, { creators: ["MiniMax"] }), rows);
 });
 test("native ranking gives ties the same position and no position for missing total score", () => {
   const rows = nativeRanking(
@@ -493,8 +526,9 @@ test("vendor chip counts use the full pool, skip creator-less rows, and keep chi
     { id: "a", creator: "OpenAI" },
     { id: "b", creator: "OpenAI" },
     { id: "c", creator: "Kimi" },
-    { id: "d", creator: "" },
-    { id: "e" },
+    { id: "d", creator: "MiniMax" },
+    { id: "e", creator: "" },
+    { id: "f" },
   ];
   const chips = vendorChipCounts(rows);
   assert.deepEqual(
@@ -504,6 +538,7 @@ test("vendor chip counts use the full pool, skip creator-less rows, and keep chi
   const byValue = Object.fromEntries(chips.map((c) => [c.value, c.count]));
   assert.equal(byValue.OpenAI, 2);
   assert.equal(byValue.Kimi, 1);
+  assert.equal(byValue.MiniMax, 1);
   assert.equal(byValue.Anthropic, 0);
   assert.equal(byValue["Z AI"], 0);
 });

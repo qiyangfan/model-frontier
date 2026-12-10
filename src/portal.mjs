@@ -127,6 +127,7 @@ export const VENDOR_CHIPS = [
   { value: "DeepSeek", label: "DeepSeek" },
   { value: "Z AI", label: "GLM" },
   { value: "Kimi", label: "Kimi" },
+  { value: "MiniMax", label: "MiniMax" },
   { value: "StepFun", label: "Step" },
   { value: "Alibaba", label: "Qwen" },
 ];
@@ -150,7 +151,10 @@ export function nativeRanking(models, source) {
         creator: r.creator ?? m.creator,
         openWeights: m.openWeights,
         openConflict: !!m.openConflict,
-        configuration: r.configuration ?? r.name,
+        configuration:
+          source === "modeldial" && r.configuration
+            ? `${r.name} (${r.configuration})`
+            : r.configuration || r.name,
       })),
     )
     .filter((r) => !r.estimated && !r.deprecated);

@@ -125,6 +125,64 @@ test("name grammar joins inference effort but preserves releases and dates", () 
   );
   assert.equal(familyKey("Muse Wonder 1.0"), familyKey("Wonder"));
 });
+test("creator-prefixed AA names join the same family only when the suffix is cross-source", () => {
+  const g = aggregate({
+    aa: {
+      rows: [
+        {
+          name: "Tencent Hy4",
+          creator: "Tencent",
+          score: 34.5,
+          openWeights: true,
+        },
+        {
+          name: "Tencent Hy4 Flash",
+          creator: "Tencent",
+          score: 24.3,
+          openWeights: true,
+        },
+        {
+          name: "Mistral Large 4",
+          creator: "Mistral",
+          score: 23,
+          openWeights: false,
+        },
+        {
+          name: "Amazon Ergo",
+          creator: "Amazon",
+          score: 38,
+          openWeights: true,
+        },
+      ],
+    },
+    vals: {
+      rows: [
+        { name: "Hy4", score: 57.8 },
+        { name: "Hy4 Flash", score: 49.1 },
+        { name: "Mistral Large 4", score: 50 },
+        { name: "Ergo 1.0", score: 56 },
+      ],
+    },
+    modeldial: {
+      rows: [
+        { name: "HY4", score: 54.6 },
+        { name: "HY4-flash", score: 42.2 },
+      ],
+    },
+    superclue: { rows: [{ name: "Hy4", score: 61 }] },
+  });
+  const hy4 = g.find((m) => m.id === "hy4");
+  assert.equal(hy4.name, "Hy4");
+  assert.equal(hy4.creator, "Tencent");
+  assert.equal(hy4.coverage, 4);
+  assert.equal(hy4.representatives.aa.score, 34.5);
+  const flash = g.find((m) => m.id === "hy4flash");
+  assert.equal(flash.coverage, 3);
+  assert.equal(flash.representatives.aa.score, 24.3);
+  assert.equal(g.find((m) => m.id === "mistrallarge4").coverage, 2);
+  assert.ok(g.some((m) => m.id === "amazonergo"));
+  assert.ok(g.some((m) => m.id === "ergo10"));
+});
 test("new families are discovered without a model whitelist; conflicts stay unconfirmed", () => {
   const g = aggregate({
     aa: { rows: [{ name: "NewModel 99", score: 20, openWeights: true }] },
