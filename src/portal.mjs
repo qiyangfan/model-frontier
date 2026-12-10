@@ -122,6 +122,8 @@ export const VENDOR_CHIPS = [
   { value: "Meta", label: "Meta", note: "Llama / Muse 系列" },
   { value: "OpenAI", label: "OpenAI" },
   { value: "Xiaomi", label: "MiMo" },
+  { value: "InclusionAI", label: "百灵" },
+  { value: "Baidu", label: "文心" },
   { value: "DeepSeek", label: "DeepSeek" },
   { value: "Z AI", label: "GLM" },
   { value: "Kimi", label: "Kimi" },

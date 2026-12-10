@@ -48,6 +48,8 @@ const VENDOR_COLORS = {
   Meta: "#da7308",
   OpenAI: "#05707d",
   Xiaomi: "#e36271",
+  InclusionAI: "#3ec478",
+  Baidu: "#05bdd0",
   DeepSeek: "#949b0a",
   "Z AI": "#ab3419",
   Kimi: "#ae73dc",
@@ -59,8 +61,6 @@ const VENDOR_COLORS = {
 // 但两个新厂商同时够着有效 PK 分的概率低；哪个新厂商变得重要了，
 // 就提拔进固定表（占用其兜底色并重算兜底库），守卫测试会强制核验距离。
 const FALLBACK_COLORS = [
-  "#3ec478",
-  "#05bdd0",
   "#7347af",
   "#d49e00",
   "#ed7abd",
