@@ -50,7 +50,7 @@ try {
   await page.getByRole("button", { name: "计算方法", exact: true }).click();
   const methodDrawer = page.getByRole("dialog");
   await methodDrawer.getByText(/全量发现六站模型/).waitFor();
-  await methodDrawer.getByText(/多数对决，六榜各一票/).waitFor();
+  await methodDrawer.getByText(/六榜各一票，票不再只看输赢方向/).waitFor();
   await methodDrawer.getByRole("button", { name: "Close" }).click();
   await methodDrawer.waitFor({ state: "hidden" });
   await page.waitForFunction(() => {
@@ -180,7 +180,7 @@ try {
   await page
     .locator(".controls .control-help")
     .getByText(
-      /PK 多数对决：AA、Vals、LiveBench、Arena、ModelDial、SuperCLUE 各一票/,
+      /PK 对决：AA、Vals、LiveBench、Arena、ModelDial、SuperCLUE 各一票，票按同榜分差折成票权/,
     )
     .waitFor();
   assert.equal(
@@ -799,14 +799,19 @@ try {
     .locator(".majority-comparison")
     .getByRole("columnheader", { name: "Arena", exact: true })
     .waitFor();
+  // 结果列带票数、净票权与胜份；数值随来源清单与夹具漂移，只锁格式不锁数值
   await page
     .locator(".majority-comparison")
-    .getByText(/∶\d+（\d+ 平票）· (左方获胜|右方获胜|对决平局)/)
+    .getByText(
+      /∶\d+（\d+ 平票）· 净票权 [+-]?\d+\.\d+ · 胜份 \d\.\d+ · (左方获胜|右方获胜|对决平局)/,
+    )
     .waitFor();
   await page.reload();
   await page
     .locator(".majority-comparison")
-    .getByText(/∶\d+（\d+ 平票）· (左方获胜|右方获胜|对决平局)/)
+    .getByText(
+      /∶\d+（\d+ 平票）· 净票权 [+-]?\d+\.\d+ · 胜份 \d\.\d+ · (左方获胜|右方获胜|对决平局)/,
+    )
     .waitFor();
   await page.evaluate(() => {
     location.hash = "#compare?score=majority2";
@@ -851,12 +856,14 @@ try {
     await (await majorityExport).path(),
     "utf8",
   );
-  assert.ok(majorityCsv.includes("6 榜多数对决"));
+  assert.ok(majorityCsv.includes("6 榜各一票、票权按同榜分差折算"));
   assert.ok(
     majorityCsv.includes(
-      "6 榜多数对决 Bradley-Terry（主榜至少 10 个有效对手，位次均值仅同分排序）",
+      "6 榜各一票·票权按同榜分差折算 Bradley-Terry（主榜至少 10 个有效对手，位次均值仅同分排序）",
     ),
   );
+  assert.ok(majorityCsv.includes("2 个离散度给半票"));
+  assert.ok(majorityCsv.includes("离散度 Artificial Analysis"));
   assert.ok(majorityCsv.includes("位次均值仅同分排序"));
   assert.ok(majorityCsv.includes("主榜至少 10 个有效对手"));
   assert.ok(majorityCsv.includes("BT强度θ"));

@@ -32,11 +32,10 @@ import {
 } from "./presentation.mjs";
 import { SCORE_SOURCES } from "../shared/sources.mjs";
 import {
-  adjustedScores,
-  certifyNoBrainer,
   codingIndices,
   csvExport,
   valueRanking,
+  valueTiers,
 } from "./analysis.mjs";
 import {
   compareNullableScores,
@@ -67,6 +66,9 @@ import {
 } from "./Evidence.jsx";
 import { sourceHealth } from "./evidence.mjs";
 const number = (v) => (Number.isFinite(v) ? v.toFixed(1) : "未披露");
+// 票权与净票权带符号两位小数（票权可为负——右方分高时票归右方）。
+const signed2 = (v) =>
+  Number.isFinite(v) ? (v > 0 ? "+" : "") + v.toFixed(2) : "—";
 // 来源徽标配色与缩写（原 .source-aa/.source-vals/.source-livebench，键与来源 id 对应）
 const SOURCE_TONE = {
   aa: "bg-[#e7eef9] text-[#416795]",
@@ -238,13 +240,10 @@ export function Overview({
   );
   const open = rankedModels(ranked.filter((r) => r.openWeights === true));
   const coverage = useMemo(() => coverageSummary(models), [models]);
-  const verdict = useMemo(() => {
-    const scored = adjustedScores(analysis.rows);
-    return {
-      scored,
-      cert: certifyNoBrainer(scored),
-    };
-  }, [analysis.rows]);
+  // 分价档冠军（ADR-0035）：按价格档位给答案，每档列出该价位内综合分最高的模型。
+  // 原单答案决策层（调整分排序 + 认证 + 首选加冕）经实证结构性失效，整体移除——
+  // 线性调整分的首选只能是成本-质量两极端之一，答案随 λ 摇摆且认证几乎永不可过。
+  const verdict = useMemo(() => valueTiers(analysis.rows), [analysis.rows]);
   // 编程优先视图（ADR-0022 经修订）：LiveBench 编程/长程代理/数据分析三轴均分百分位。
   // 视图切换不持久化——纯显示状态，与成本口径（跨会话语义）不同层级。
   const [valueView, setValueView] = useState("composite");
@@ -253,16 +252,9 @@ export function Overview({
     [analysis.rows],
   );
   const ranking = useMemo(
-    () => valueRanking(verdict.scored, { view: valueView, coding: codingMap }),
+    () => valueRanking(verdict, { view: valueView, coding: codingMap }),
     [verdict, valueView, codingMap],
   );
-  // 加冕条件与 ADR-0019 单条推荐期一致：认证通过（λ 全区间 argmax 唯一）或池中仅剩
-  // 唯一候选。未认证时榜单照常展示但第 1 名不加冕（ADR-0020：排序是信息展示，加冕才需要认证）。
-  const crowned = verdict.cert.certified || verdict.cert.poolSize === 1;
-  // 分档扫描是否全区间同选：同选时区间表恒指向排序键第 1 名（键与扫描 λ=10 档同构），
-  // 展开区间行零信息量——未认证说明压缩为单行；分叉时才展开（那才是预算观感改变选择的真实信息）。
-  const sweepUnified =
-    new Set(verdict.cert.sweep.map((s) => s.pick)).size === 1;
   // 快速筛选（仅开源/仅国产）：纯展示层过滤，名次保持全榜口径（徽章跳号是诚实呈现）。
   // 与 valueView 同层：显示状态，不持久化、不入分享链接。
   const [valueFilter, setValueFilter] = useState(undefined);
@@ -272,6 +264,14 @@ export function Overview({
       .map((r, i) => ({ r, rank: i + 1 }))
       .filter(({ r }) => pred(r));
   }, [ranking.ranked, valueFilter]);
+  // 冠军区与列表同受快筛作用：冠军被筛走时该档按空档口径披露（不伪造在档）。
+  const championTiers = useMemo(() => {
+    const pred = valueFilterPredicate(valueFilter);
+    return verdict.tiers.map((t) => ({
+      ...t,
+      shown: t.champion ? pred(t.champion) : false,
+    }));
+  }, [verdict.tiers, valueFilter]);
   const valueChips = useMemo(
     () => [
       {
@@ -288,17 +288,6 @@ export function Overview({
     ],
     [ranking.ranked],
   );
-  const sweepRuns = useMemo(() => {
-    // 连续同选档合并为区间。调整分对 λ 线性，上包络顶线更替随 λ 单调，
-    // 同一模型不可能两次登顶，故 runs 按 pick 天然唯一。
-    const runs = [];
-    for (const s of verdict.cert.sweep) {
-      const last = runs[runs.length - 1];
-      if (last && last.pick === s.pick) last.to = s.lambda;
-      else runs.push({ pick: s.pick, from: s.lambda, to: s.lambda });
-    }
-    return runs;
-  }, [verdict]);
   const leaders = (items, label, icon) => (
     <section className="min-w-0 rounded-[13px] border border-line bg-surface p-[24px] shadow-card max-1180:p-[20px] max-760:p-[20px]">
       <div className="portal-section-heading">
@@ -341,7 +330,7 @@ export function Overview({
       )}
       <p className="mt-[16px] mb-0 text-[11px] leading-[1.9] text-[#627987] max-760:text-[10px]">
         {label === "综合能力领先"
-          ? `按 Bradley-Terry 强度（Elo 尺度）排序，不要求成本已披露；主榜至少两榜准入且至少 ${analysis.requiredOpponents} 个有效对手，票数不足的对决不计入战绩。`
+          ? `按 Bradley-Terry 强度（Elo 尺度）排序，不要求成本已披露；主榜至少两榜准入且至少 ${analysis.requiredOpponents} 个有效对手，共同有效榜单不足两榜的对决不计入战绩。`
           : "在开放权重模型内排序；分数保持全球样本口径。"}{" "}
         并列分数无严格先后。
       </p>
@@ -438,70 +427,27 @@ export function Overview({
               ]}
             />
           </div>
-          {/* 调整分公式锚定综合相对成本指数（ADR-0019：costIndex 即 ADR-0003
-              三站中位比几何平均）；单站成本口径下 r.cost 是原始美元价，
-              log2(cost/100) 量纲错误，故仅综合口径出结论，其余口径如实说明。 */}
+          {/* 分价档只按综合相对成本指数分组（档界 100 = 池中位价，ADR-0003 口径）；
+              单站成本口径下 r.cost 是原始美元价，池中位倍数失去意义，
+              故仅综合口径出结论，其余口径如实说明。 */}
           {costSource !== "composite" ? (
             <Empty
-              description={`调整分按综合相对成本指数（100=池中位）计算，「${COSTS[costSource]}」单站成本口径不适用。`}
+              description={`分价档按综合相对成本指数（100=池中位）计算，「${COSTS[costSource]}」单站成本口径不适用。`}
             />
-          ) : verdict.cert.poolSize > 0 ? (
+          ) : verdict.rows.length > 0 ? (
             <>
               {valueView === "coding" ? (
                 <p className="m-0 mb-[10px] text-[12px] leading-[1.9] text-[#627987] max-760:text-[11px]">
                   按编程实测排序：LiveBench「编程 / 长程代理 /
-                  数据分析」三轴均分百分位，成本倍数并排展示；缺编程实测的模型排在末尾、以「—」标注。编程口径暂无市场斜率校准，不产出调整分——认证与「首选」仅在综合性价比排序。
+                  数据分析」三轴均分百分位，成本倍数并排展示；缺编程实测的模型排在末尾、以「—」标注。编程视图不做成本折算。
                 </p>
               ) : (
                 <p className="m-0 mb-[10px] text-[12px] leading-[1.9] text-[#627987] max-760:text-[11px]">
-                  性能与成本的综合权衡（帕累托式），不是纯能力榜：每贵一倍须明显更强才不亏；实测不全的模型按缺榜数扣分（每缺一榜扣
-                  15 分，罚值经历史快照校准），覆盖见行内标注。
+                  按价格档位给答案：档界取池中位价的{" "}
+                  {verdict.bounds.map((b) => `${b / 100}×`).join(" / ")}
+                  ，每档列出该价位内综合分最高的模型；下方完整榜单按综合分排列、不做成本折算，成本倍数并排自行对照。实测不全的模型不额外扣分，覆盖见行内标注。
                 </p>
               )}
-              {valueView === "composite" &&
-                (verdict.cert.poolSize === 1 ? (
-                  <p className="m-0 mb-[12px] text-[12px] leading-[1.9] text-[#3d5a55] max-760:text-[11px]">
-                    唯一具备综合分与综合成本的候选，作为默认首选。
-                  </p>
-                ) : verdict.cert.certified ? (
-                  <p className="m-0 mb-[12px] text-[12px] leading-[1.9] text-[#3d5a55] max-760:text-[11px]">
-                    认证通过：「每贵一倍扣几分」从 0 调到
-                    40，首选都是同一个，对各种预算观感都稳健。
-                  </p>
-                ) : sweepUnified ? (
-                  <p className="m-0 mb-[12px] text-[12px] leading-[1.9] text-[#8a6a1f] max-760:text-[11px]">
-                    未认证：缺榜罚分下证据不全，第 1 名不加首选标记。
-                  </p>
-                ) : (
-                  <>
-                    <p className="m-0 mb-[8px] text-[12px] leading-[1.9] text-[#8a6a1f] max-760:text-[11px]">
-                      未认证：「每贵一倍扣几分」取值不同首选随之不同，或模型间支配关系存在矛盾——不伪造单一答案；榜单第
-                      1 名不加首选标记。
-                    </p>
-                    <div className="mb-[12px]">
-                      {sweepRuns.map((run, i) => {
-                        const row = verdict.scored.rows.find(
-                          (r) => r.id === run.pick,
-                        );
-                        return (
-                          <div
-                            key={i}
-                            className="flex items-center justify-between gap-[8px] text-[12px] leading-[1.9] max-760:text-[11px]"
-                          >
-                            <span className="text-[#627987]">
-                              每贵一倍扣{" "}
-                              {run.from === run.to
-                                ? run.from
-                                : `${run.from}–${run.to}`}{" "}
-                              分
-                            </span>
-                            {row ? nameCell(row, onSelect) : <b>{run.pick}</b>}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </>
-                ))}
               <CreatorChips
                 chips={valueChips}
                 creator={valueFilter}
@@ -513,39 +459,54 @@ export function Overview({
                 hint="筛选只改变显示，名次保持全榜口径"
                 emptyNote="当前在榜模型中没有该类"
               />
-              {valueRows.length === 0 ? (
+              {/* 冠军区（ADR-0035）：每档一个「该价位内综合分最高」；档徽不是名次徽章，
+                  不用 .rank-badge 类（E2E「首行名次徽章=1」断言读的是下方完整榜单）。 */}
+              {valueView === "composite" ? (
+                <div className="mb-[8px]">
+                  {championTiers.map((t) => (
+                    <div className="tier-champion-row" key={t.low}>
+                      <span className="tier-badge">{t.label}</span>
+                      {t.champion && t.shown ? (
+                        <>
+                          {nameCell(t.champion, onSelect)}
+                          <div className="leader-score">
+                            <b>{number(t.champion.composite)}</b>
+                            <small>
+                              {t.count} 个候选 · 成本{" "}
+                              {costFormat(t.champion.cost, "composite")}
+                              {t.champion.covered < analysis.sources.length
+                                ? ` · ${t.champion.covered}/${analysis.sources.length} 榜`
+                                : ""}
+                            </small>
+                          </div>
+                        </>
+                      ) : (
+                        <small className="text-[12px] leading-[1.9] text-[#627987] max-760:text-[11px]">
+                          该档暂无具备综合分与综合成本的候选
+                        </small>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              {valueRows.length === 0 && valueFilter ? (
                 <p className="m-0 mb-[8px] text-[12px] leading-[1.9] text-[#627987] max-760:text-[11px]">
                   该筛选下当前没有在榜模型；再次点击激活的 chip 取消筛选。
                 </p>
               ) : (
                 valueRows.map(({ r, rank }) => (
                   <div className="leader-row" key={r.id}>
-                    <span
-                      className={
-                        "rank-badge " +
-                        (rank === 1 && crowned && valueView === "composite"
-                          ? "first"
-                          : "")
-                      }
-                    >
-                      {rank}
-                    </span>
+                    <span className="rank-badge">{rank}</span>
                     {nameCell(r, onSelect)}
-                    {rank === 1 && crowned && valueView === "composite" ? (
-                      <span className="flex-shrink-0 rounded-full border border-[#cfe6df] bg-[#e2f3ec] px-[9px] py-[2px] text-[10px] font-[650] text-[#0c806e]">
-                        首选
-                      </span>
-                    ) : null}
                     <div className="leader-score">
                       <b>
                         {valueView === "coding"
                           ? (codingMap.get(r.id)?.toFixed(0) ?? "—")
-                          : (r.adjusted?.toFixed(0) ?? "—")}
+                          : number(r.composite)}
                       </b>
                       <small>
                         {valueView === "coding" ? "编程百分位 · " : ""}
-                        综合分 {number(r.composite)} · 成本{" "}
-                        {costFormat(r.cost, "composite")}
+                        成本 {costFormat(r.cost, "composite")}
                         {r.covered < analysis.sources.length
                           ? ` · ${r.covered}/${analysis.sources.length} 榜`
                           : ""}
@@ -560,15 +521,9 @@ export function Overview({
                   个模型缺综合分或综合成本，暂无法评估性价比；源站补齐实测后自动入榜。
                 </p>
               ) : null}
-              {valueView === "composite" ? (
-                <p className="mt-[12px] mb-0 text-[11px] leading-[1.9] text-[#627987] max-760:text-[10px]">
-                  调整分 = 综合分 − 10·log2(成本指数/100) −
-                  15×缺榜数（缺榜罚分经历史快照校准）。
-                </p>
-              ) : null}
             </>
           ) : (
-            <Empty description="无模型同时具备综合分与综合成本，未产生调整分" />
+            <Empty description="无模型同时具备综合分与综合成本，未产生分价档结论" />
           )}
         </section>
       </div>
@@ -902,7 +857,7 @@ export function Rankings({
           { title: "开放状态", width: 130, render: (_, r) => stateTag(r) },
           {
             title: (
-              <Tooltip title="Bradley-Terry 强度，Elo 尺度：中位模型 1000，400 分差约等于 10∶1 预测胜率。它是相对强度，不是实测胜率或能力百分比。">
+              <Tooltip title="Bradley-Terry 强度，Elo 尺度：中位模型 1000，相差 400 分的两个模型对决，强者预计拿到约 91% 的胜份（胜份不是获胜概率：险胜拿小份、碾压拿大份）。它是相对强度，不是实测胜率或能力百分比。">
                 <span className="cursor-help underline decoration-dotted">
                   PK 主积分
                 </span>
@@ -1354,7 +1309,7 @@ export function Rankings({
           />
           <p className="mt-[8px] mb-0 px-[21px] pt-0 pb-[18px] text-[11px] leading-[1.9] text-[#627987] max-760:text-[10px]">
             {view === "fusion"
-              ? `PK 主积分来自 ${SCORE_SOURCES.length} 榜多数对决的 Bradley-Terry 强度（平局半胜，Gamma(2,1) 弱先验），以 Elo 尺度展示：中位模型 1000，400 分差约等于 10∶1 预测胜率。它是相对强度，不是实测胜率或能力百分比；主榜只给至少 ${analysis.requiredOpponents} 个有效对手的模型名次，低样本模型保留原始战绩但不参与主榜与前沿；对局图不连通时不给出全局名次。榜单位次均值由同一批来源的排名百分位等权平均，只在 PK 同分时排序。现行 Copeland 胜率与名次作为诊断保留在模型对比和 CSV 中，不进入主榜、前沿或分享参数。`
+              ? `PK 主积分来自 ${SCORE_SOURCES.length} 榜分差票权对决的 Bradley-Terry 强度（每张票按同榜分差折成票权，对局结果为胜份，Gamma(2,1) 弱先验），以 Elo 尺度展示：中位模型 1000，相差 400 分的两个模型对决，强者预计拿到约 91% 的胜份（胜份不是获胜概率：险胜拿小份、碾压拿大份）。它是相对强度，不是实测胜率或能力百分比；主榜只给至少 ${analysis.requiredOpponents} 个有效对手的模型名次，低样本模型保留原始战绩但不参与主榜与前沿；对局图不连通时不给出全局名次。榜单位次均值由同一批来源的排名百分位等权平均，只在 PK 同分时排序。现行 Copeland 胜率与名次作为诊断保留在模型对比和 CSV 中，不进入主榜、前沿或分享参数。`
               : view === "livebench"
                 ? "名次按当前纳入配置的分类等权均分计算，并列同名次；与源站 Overall 排名可能不同。"
                 : "源站名次由当前纳入配置按原始总分计算，并列同名次；不复刻源站的置信区间排名。"}
@@ -1396,7 +1351,7 @@ export function Comparison({
       id: `${left.id}:${right.id}`,
       left,
       right,
-      ...majorityMatch(left, right),
+      ...majorityMatch(left, right, { scales: analysis.voteScales }),
     })),
   );
   const columns = [
@@ -1592,8 +1547,8 @@ export function Comparison({
             <CompareChart rows={selected} />
             <p className="mt-[16px] mb-0 text-[11px] leading-[1.9] text-[#627987] max-760:text-[10px]">
               原始分量纲不同，因此图中只比较各榜相对位置；下表完整保留原始分。PK
-              主积分使用逐榜多数胜负拟合的 Bradley-Terry 强度；各榜位次均值只在
-              PK
+              主积分使用逐榜分差折成胜份拟合的 Bradley-Terry
+              强度；各榜位次均值只在 PK
               同分时辅助排序，两者不再次合并。不足当前覆盖门槛的模型不参加正式排名。
             </p>
           </section>
@@ -1601,8 +1556,16 @@ export function Comparison({
             <section className="majority-comparison mb-[20px] rounded-[13px] border border-line bg-surface p-[20px] shadow-card">
               <h2 className="text-[17px]">两两 PK 结果与同榜原始分差</h2>
               <p className="text-[11px] leading-[1.9] text-[#627987]">
-                每榜各一票。下表每行以左侧模型为参照，列出共同有效榜数；分差只在同一榜内计算，不跨榜相加，也不混入
-                PK 主积分。共同有效榜单不足 {analysis.required} 个不判胜负。
+                每榜各一票，票按同榜分差折成票权：分差先除以该榜离散度消量纲，再经固定曲线折算——2
+                个离散度的分差给半票，更大的分差趋近整票；一场对局的结果是按平均票权合成的胜份。票权与胜份只进入
+                Bradley-Terry 拟合，不跨榜相加，也不直接加进 PK
+                主积分。下表每行以左侧模型为参照；共同有效榜单不足{" "}
+                {analysis.required} 个不判胜负。当前各榜离散度：
+                {SOURCE_IDS.map(
+                  (s) =>
+                    `${NAMES[s]} ${(analysis.voteScales?.[s] ?? 0).toFixed(1)}`,
+                ).join("、")}
+                ，票权可由原始分与离散度复算。
               </p>
               <Table
                 rowKey="id"
@@ -1634,18 +1597,18 @@ export function Comparison({
                           <br />
                           {ballot.vote === null
                             ? "未计票"
-                            : `差 ${ballot.difference > 0 ? "+" : ""}${number(ballot.difference)} · ${ballot.vote > 0 ? "左胜" : ballot.vote < 0 ? "右胜" : "平票"}`}
+                            : `差 ${ballot.difference > 0 ? "+" : ""}${number(ballot.difference)} · 票权 ${signed2(ballot.weight)} · ${ballot.vote > 0 ? "左胜" : ballot.vote < 0 ? "右胜" : "平票"}`}
                         </span>
                       );
                     },
                   })),
                   {
                     title: "PK 票数与结果",
-                    width: 180,
+                    width: 250,
                     render: (_, r) =>
                       !r.complete
                         ? "共同有效榜单不足，不判胜负"
-                        : `${r.leftWins}∶${r.rightWins}（${r.tied} 平票）· ${r.result > 0 ? "左方获胜" : r.result < 0 ? "右方获胜" : "对决平局"}`,
+                        : `${r.leftWins}∶${r.rightWins}（${r.tied} 平票）· 净票权 ${signed2(r.netWeight)} · 胜份 ${r.share.toFixed(2)} · ${r.result > 0 ? "左方获胜" : r.result < 0 ? "右方获胜" : "对决平局"}`,
                   },
                 ]}
               />
@@ -1656,16 +1619,18 @@ export function Comparison({
             <p className="text-[11px] leading-[1.9] text-[#627987]">
               两列来自同一批对局。BT 按对手强度估计单一全局相对强度，主榜只使用
               BT；Copeland
-              是原始胜率的诊断值。两者分歧不代表谁对：低覆盖或对手集合不同的模型，差异通常更大。主榜名次只给至少{" "}
+              胜率按净票权方向的裁决场次计（一场对局全部票权之和大于 0
+              记左方胜、小于 0 记右方胜、恰为 0
+              记平），只作诊断、不进入拟合。两者分歧不代表谁对：低覆盖或对手集合不同的模型，差异通常更大。主榜名次只给至少{" "}
               {analysis.requiredOpponents}{" "}
-              个有效对手的模型；低样本模型显示“未排名”，但仍展示原始胜率与对手数。名次差
-              = Copeland 名次 − BT 名次。
+              个有效对手的模型；低样本模型显示“未排名”，但仍展示 Copeland
+              胜率与对手数。名次差 = Copeland 名次 − BT 名次。
             </p>
             {!analysis.btConnected && (
               <Alert
                 type="warning"
                 showIcon
-                title="对局图不连通，BT 全局名次不可用；下表只保留原始胜率诊断。"
+                title="对局图不连通，BT 全局名次不可用；下表只保留 Copeland 胜率诊断。"
               />
             )}
             <Table

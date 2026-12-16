@@ -674,20 +674,11 @@ test("evidence depth counts low-sample matches on both sides", () => {
 });
 
 test("negative Elo stays sortable and unscored rows stay last in both directions", () => {
-  const sources = ["aa", "vals", "livebench", "arena"];
-  const all = (score) =>
-    Object.fromEntries(
-      sources.map((source) => [source, { score, costTask: 1 }]),
-    );
-  const strong = [...Array(40)].map((_, i) => model("s" + i, all(100 - i)));
-  const rows = analyze([...strong, model("weak", all(0))], {
-    minOpponents: 1,
-  }).rows;
-  const weak = rows.find((r) => r.id === "weak");
-  assert.ok(weak.composite < 0, "弱到一定程度时 Elo 可以为负");
+  // ADR-0032 后票权上限使等级分刻度收窄，常规夹具不再产生负 Elo；
+  // 本用例的回归点是负值与空值的排序语义本身（Elo 不设 0 硬下界，ADR-0015）。
   const compare = compareNullableScores((r) => r.composite);
   const data = [
-    { id: "neg", composite: weak.composite },
+    { id: "neg", composite: -1467.3 },
     { id: "none", composite: null },
     { id: "pos", composite: 1000 },
   ];

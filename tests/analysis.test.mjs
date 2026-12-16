@@ -577,278 +577,118 @@ test("csv export leaves the data time empty instead of throwing on a corrupted t
 });
 
 import {
-  adjustedScores,
-  certifyNoBrainer,
+  VALUE_TIER_BOUNDS,
   codingIndices,
   valueRanking,
+  valueTiers,
 } from "../src/analysis.mjs";
-test("adjustedScores: 调整分 = composite − λ·log2(cost/100)；准入 = 有综合分+成本（ADR-0019/0023，缺榜罚分经 ADR-0026 移除）", () => {
-  const full = { vals: 90, livebench: 85, arena: 88, aa: 86, modeldial: 84 };
+
+test("valueTiers: 分价档分组与档冠军——默认档界 [10,100,300]，冠军=档内综合分最高，精确并列名称兜底", () => {
+  assert.deepEqual(VALUE_TIER_BOUNDS, [10, 100, 300]);
+  const available = ["vals", "livebench", "arena", "aa", "modeldial"];
   const rows = [
     {
-      id: "mFull",
-      name: "mFull",
+      id: "cheapTop",
+      name: "cheapTop",
       openWeights: true,
-      composite: 1200,
-      cost: 200,
-      percentiles: { ...full },
+      composite: 1000,
+      cost: 5,
+      available,
     },
-    {
-      id: "mMedian",
-      name: "mMedian",
-      composite: 1100,
-      cost: 100,
-      percentiles: {
-        vals: 60,
-        livebench: 55,
-        arena: 58,
-        aa: 57,
-        modeldial: 59,
-      },
-    },
-    {
-      // 缺 1 榜 → 专项罚 15（历史校准，ADR-0023）：1300 − 0 − 15 = 1285
-      id: "mPartial",
-      name: "mPartial",
-      composite: 1300,
-      cost: 100,
-      percentiles: { vals: 95, livebench: 92, arena: 30, aa: 31 },
-    },
+    { id: "cheapLow", name: "cheapLow", composite: 900, cost: 9, available },
+    // 档界语义：cost=10 归第二档（≥下界）、cost=100 归第三档
+    { id: "edgeLow", name: "edgeLow", composite: 950, cost: 10, available },
+    { id: "midTop", name: "midTop", composite: 1100, cost: 50, available },
+    { id: "edgeMid", name: "edgeMid", composite: 960, cost: 100, available },
+    { id: "highTop", name: "highTop", composite: 1200, cost: 150, available },
+    { id: "edgeHigh", name: "edgeHigh", composite: 970, cost: 300, available },
+    // ≥300 档双并列 → 名称升序兜底（与主榜 rankBy 兜底规则一致）
+    { id: "flagZeta", name: "zeta", composite: 1300, cost: 400, available },
+    { id: "flagAlpha", name: "alpha", composite: 1300, cost: 450, available },
   ];
-  const out = adjustedScores(rows, { lambda: 10 });
-  const by = Object.fromEntries(out.rows.map((r) => [r.id, r]));
-  // cost=200 → log2(2)=1 → 1200−10=1190
-  assert.equal(by.mFull.adjusted, 1190);
-  // openWeights 透传（性价比卡「仅开源」快筛依赖此字段）
-  assert.equal(by.mFull.openWeights, true);
-  // cost=100 → log2(1)=0 → 成本不罚不奖
-  assert.equal(by.mMedian.adjusted, 1100);
-  // 缺 2 榜但照常入榜，且不再扣分：1300 − 0 = 1300
-  assert.equal(by.mPartial.adjusted, 1300);
-  assert.equal(by.mPartial.eligible, true);
-  assert.equal(by.mPartial.floorPct, 30);
-  assert.equal(by.mPartial.covered, 4);
-  // 无综合分/成本 → 无调整分、不入榜
-  const noInput = adjustedScores([
-    { id: "x", name: "x", composite: null, cost: null, percentiles: {} },
-  ]);
-  assert.equal(noInput.rows[0].adjusted, null);
-  assert.equal(noInput.rows[0].eligible, false);
-  assert.equal(out.lambda, 10);
-});
-
-test("certifyNoBrainer: λ 全区间不变 + 无支配违规 → 认证；分叉 → 不认证", () => {
-  // 单点退化前沿：最强且最便宜（支配一切）→ 任何 λ 下 argmax 不变
-  const single = adjustedScores(
-    [
-      {
-        id: "dom",
-        name: "dom",
-        complete: true,
-        composite: 1200,
-        cost: 50,
-        percentiles: { vals: 90, livebench: 88, arena: 91 },
-      },
-      {
-        id: "weak",
-        name: "weak",
-        complete: true,
-        composite: 900,
-        cost: 300,
-        percentiles: { vals: 50, livebench: 48, arena: 52 },
-      },
-    ],
-    { lambda: 10 },
+  const v = valueTiers(rows);
+  // 档名由档界派生（倍号只在末尾），配置单源
+  assert.deepEqual(
+    v.tiers.map((t) => t.label),
+    ["<0.1×", "0.1–1×", "1–3×", "≥3×"],
   );
-  const cert1 = certifyNoBrainer(single);
-  assert.equal(cert1.certified, true);
-  assert.equal(cert1.pick, "dom");
-  assert.deepEqual(cert1.violations, []);
-  // 多点前沿：交点恰在扫描档 λ=20（1200−2λ = 1120+2λ，同分由行序先者胜），
-  // λ=40 档翻转到 cheap → 扫描分叉 → 不认证（不伪造单一答案）
-  const multi = adjustedScores(
-    [
-      {
-        id: "strong",
-        name: "strong",
-        complete: true,
-        composite: 1200,
-        cost: 400,
-        percentiles: { vals: 95, livebench: 93, arena: 94 },
-      },
-      {
-        id: "cheap",
-        name: "cheap",
-        complete: true,
-        composite: 1120,
-        cost: 25,
-        percentiles: { vals: 80, livebench: 82, arena: 81 },
-      },
-    ],
-    { lambda: 10 },
+  assert.deepEqual(
+    v.tiers.map((t) => t.count),
+    [2, 2, 2, 3],
   );
-  const cert2 = certifyNoBrainer(multi);
-  assert.equal(cert2.certified, false);
-  assert.equal(new Set(cert2.sweep.map((s) => s.pick)).size > 1, true);
+  assert.deepEqual(
+    v.tiers.map((t) => t.champion?.id),
+    ["cheapTop", "midTop", "highTop", "flagAlpha"],
+  );
+  // 冠军即入池行（同一对象）：覆盖榜数与开源标记透传，供卡片行内标注与快筛
+  assert.equal(v.tiers[0].champion.covered, 5);
+  assert.equal(v.tiers[0].champion.openWeights, true);
+  assert.equal(v.rows.length, 9);
+  assert.equal(v.excludedCount, 0);
 });
 
-test("certifyNoBrainer: 支配一致性违规可被检出（防公式回归）", () => {
-  // 人为构造 adjusted 与支配关系矛盾的行（直接喂伪造 adjusted 不可能——
-  // adjustedScores 总是按公式计算，故此处验证恒无违规的定理性质）
+test("valueTiers: 空档如实返回 champion=null；档界为配置，档名自动派生", () => {
   const rows = [
-    {
-      id: "a",
-      name: "a",
-      complete: true,
-      composite: 1100,
-      cost: 100,
-      percentiles: { vals: 80, livebench: 78, arena: 79 },
-    },
-    {
-      id: "b",
-      name: "b",
-      complete: true,
-      composite: 1000,
-      cost: 150,
-      percentiles: { vals: 70, livebench: 68, arena: 69 },
-    },
+    { id: "a", name: "a", composite: 1000, cost: 20, available: ["vals"] },
+    { id: "b", name: "b", composite: 1100, cost: 400, available: ["vals"] },
   ];
-  const scored = adjustedScores(rows, { lambda: 10 });
-  const cert = certifyNoBrainer(scored);
-  assert.deepEqual(cert.violations, []);
-  assert.equal(cert.pick, "a");
+  const v = valueTiers(rows, { bounds: [5, 10] });
+  assert.deepEqual(
+    v.tiers.map((t) => t.label),
+    ["<0.05×", "0.05–0.1×", "≥0.1×"],
+  );
+  assert.equal(v.tiers[0].champion, null);
+  assert.equal(v.tiers[0].count, 0);
+  assert.equal(v.tiers[1].champion, null);
+  assert.equal(v.tiers[2].champion.id, "b");
 });
 
-test("adjustedScores: 缺榜专项罚分——部分覆盖模型入榜但按缺榜数扣分（ADR-0023）", () => {
-  // 准入对齐天梯（≥2 榜有综合分即可），缺榜不除名；罚值 15/榜经历史快照校准，
-  // 其可复现性在 ADR-0026 用五榜数据重校过，见 docs/adr/0026
-  const rows = [
+test("valueTiers: 续排按综合分降序、并列名称兜底、次序不随输入漂移；缺综合分/成本不入榜仅计数披露", () => {
+  const available = ["vals", "livebench", "arena", "aa", "modeldial"];
+  // 部分覆盖（2 榜）照常入榜不扣分（准入对齐天梯，ADR-0023）；并列组靠名称兜底
+  const pool = [
+    { id: "top", name: "top", composite: 1300, cost: 100, available },
     {
-      id: "partialStrong",
-      name: "partialStrong",
-      composite: 1300,
-      cost: 20,
-      percentiles: { vals: 96, livebench: 94 },
-    },
-    {
-      id: "fullOk",
-      name: "fullOk",
-      composite: 1100,
-      cost: 100,
-      percentiles: {
-        vals: 70,
-        livebench: 65,
-        arena: 72,
-        aa: 68,
-        modeldial: 69,
-        superclue: 69,
-      },
-    },
-  ];
-  const out = adjustedScores(rows, { lambda: 10 });
-  const by = Object.fromEntries(out.rows.map((r) => [r.id, r]));
-  // 部分覆盖照常入榜，缺榜不扣分：1300 + 10·log2(100/20) = 1323.219
-  assert.equal(by.partialStrong.eligible, true);
-  assert.equal(by.partialStrong.covered, 2);
-  assert.equal(by.partialStrong.adjusted, 1300 - 10 * Math.log2(20 / 100));
-  // 全测：1100 − 0 = 1100
-  assert.equal(by.fullOk.adjusted, 1100);
-  assert.equal(by.fullOk.covered, SCORE_SOURCES.length);
-  // 唯一候选 → 认证语义成立（poolSize=1）
-  const onlyOne = certifyNoBrainer(adjustedScores([rows[0]], { lambda: 10 }));
-  assert.equal(onlyOne.poolSize, 1);
-  assert.equal(onlyOne.certified, true);
-});
-
-test("valueRanking: 缺榜罚分后统一排序，并列按综合分、名称兜底；无综合分/成本仅计数披露", () => {
-  const full = { vals: 90, livebench: 85, arena: 88, aa: 82 };
-  // c 与 d 调整分同为 1140（c: 1150−10·log2(2)，d: 1160−10·log2(4)）→ 综合分高者在前；
-  // e1/e2 调整分与综合分双并列 → 名称兜底保证渲染次序确定（ADR-0020）
-  const rows = [
-    {
-      id: "a",
-      name: "a",
-      complete: true,
-      composite: 1200,
-      cost: 100,
-      percentiles: full,
-    },
-    {
-      id: "b",
-      name: "b",
-      complete: true,
-      composite: 1100,
-      cost: 100,
-      percentiles: full,
-    },
-    {
-      id: "c",
-      name: "c",
-      complete: true,
-      composite: 1150,
-      cost: 200,
-      percentiles: full,
-    },
-    {
-      id: "d",
-      name: "d",
-      complete: true,
-      composite: 1160,
-      cost: 400,
-      percentiles: full,
-    },
-    {
-      id: "e1",
-      name: "beta",
-      complete: true,
-      composite: 1000,
-      cost: 100,
-      percentiles: full,
-    },
-    {
-      id: "e2",
-      name: "alpha",
-      complete: true,
-      composite: 1000,
-      cost: 100,
-      percentiles: full,
-    },
-    {
-      // 缺 1 榜罚 15（ADR-0023）：1300−15=1285，照常入榜
-      id: "gated",
-      name: "gated",
-      composite: 1300,
-      cost: 100,
-      percentiles: { vals: 95, livebench: 92, aa: 80 },
-    },
-    {
-      // 缺 1 榜罚 15 但综合分更高：1400−20−15=1365；输入顺序故意排在 gated
-      // 之后，验证罚分后的完整排序确定性
-      id: "gatedHigh",
-      name: "gatedHigh",
+      id: "partial",
+      name: "partial",
       composite: 1400,
-      cost: 200,
-      percentiles: { vals: 95, livebench: 92, aa: 90 },
+      cost: 20,
+      available: ["vals", "livebench"],
     },
-    {
-      id: "noInput",
-      name: "noInput",
-      complete: false,
-      composite: null,
-      cost: null,
-      percentiles: {},
-    },
+    { id: "tieBeta", name: "beta", composite: 1000, cost: 100, available },
+    { id: "tieAlpha", name: "alpha", composite: 1000, cost: 100, available },
+    { id: "mid", name: "mid", composite: 1100, cost: 100, available },
+    { id: "noScore", name: "noScore", composite: null, cost: 100, available },
+    { id: "noCost", name: "noCost", composite: 1000, cost: null, available },
+    { id: "zeroCost", name: "zeroCost", composite: 1000, cost: 0, available },
   ];
-  const { ranked, excludedCount } = valueRanking(
-    adjustedScores(rows, { lambda: 10 }),
-  );
-  // 准入 = 有综合分+成本（缺榜已罚）：gated(3/4,1300−15=1285) 与
-  // gatedHigh(3/4,1400−20−15=1365) 转正入榜；输入顺序与名次无关
+  const rankedOf = (order) =>
+    valueRanking(valueTiers(order)).ranked.map((r) => r.id);
+  // 输入顺序两轮打乱，渲染次序不变（确定性）
+  const ids = rankedOf(pool);
+  assert.deepEqual(ids, ["partial", "top", "mid", "tieAlpha", "tieBeta"]);
+  assert.deepEqual(rankedOf([...pool].reverse()), ids);
+  // 缺综合分/成本（含成本为 0）不入榜、不占名次，仅计数披露（ADR-0020 语义）
+  const v = valueTiers(pool);
+  assert.equal(v.excludedCount, 3);
+  assert.equal(v.rows.length, 5);
+});
+
+test("valueRanking: 综合视图按综合分降序（ADR-0035 回退键）、并列名称兜底；excludedCount 透传", () => {
+  // 原排序键为调整分，随 ADR-0035 单答案层移除——回退键改为综合分降序 + 名称升序
+  const available = ["vals", "livebench", "arena"];
+  const tiered = valueTiers([
+    { id: "a", name: "a", composite: 1200, cost: 100, available },
+    { id: "b", name: "b", composite: 1100, cost: 100, available },
+    { id: "e1", name: "beta", composite: 1000, cost: 100, available },
+    { id: "e2", name: "alpha", composite: 1000, cost: 100, available },
+    { id: "noInput", name: "noInput", composite: null, cost: null, available },
+  ]);
+  const { ranked, excludedCount } = valueRanking(tiered);
   assert.deepEqual(
     ranked.map((r) => r.id),
-    ["gatedHigh", "gated", "a", "d", "c", "b", "e2", "e1"],
+    ["a", "b", "e2", "e1"],
   );
-  // 无综合分/成本的行不占名次，仅计入披露数量
   assert.equal(excludedCount, 1);
 });
 
@@ -890,20 +730,19 @@ test("codingIndices: LiveBench 编程/长程代理/数据分析三轴均分百�
 });
 
 test("valueRanking: 编程视图——有编程分者按编程分降序在前，缺失者沉底保持综合序", () => {
-  const scored = {
-    rows: [
-      { id: "x", name: "x", eligible: true, adjusted: 1200, composite: 1200 },
-      { id: "y", name: "y", eligible: true, adjusted: 1100, composite: 1100 },
-      { id: "z", name: "z", eligible: true, adjusted: 1000, composite: 1000 },
-      { id: "g", name: "g", eligible: false, adjusted: 1050, composite: 1050 },
-    ],
-  };
-  // z 编程分最高但综合性价比垫底；y 缺编程分——广度约束下沉底而非消失（ADR-0022）
+  const available = ["vals", "livebench", "arena"];
+  const tiered = valueTiers([
+    { id: "x", name: "x", composite: 1200, cost: 100, available },
+    { id: "y", name: "y", composite: 1100, cost: 100, available },
+    { id: "z", name: "z", composite: 1000, cost: 100, available },
+    { id: "g", name: "g", composite: null, cost: 100, available },
+  ]);
+  // z 编程分最高但综合分垫底；y 缺编程分——广度约束下沉底而非消失（ADR-0022）
   const coding = new Map([
     ["x", 80],
     ["z", 90],
   ]);
-  const { ranked, excludedCount } = valueRanking(scored, {
+  const { ranked, excludedCount } = valueRanking(tiered, {
     view: "coding",
     coding,
   });
@@ -911,10 +750,10 @@ test("valueRanking: 编程视图——有编程分者按编程分降序在前，
     ranked.map((r) => r.id),
     ["z", "x", "y"],
   );
-  // g 无入榜资格 → 仅计入披露数量
+  // g 无综合分 → 已在 valueTiers 门外，仅计入披露数量
   assert.equal(excludedCount, 1);
   // 综合视图（缺省）不受影响
-  const compositeView = valueRanking(scored);
+  const compositeView = valueRanking(tiered);
   assert.deepEqual(
     compositeView.ranked.map((r) => r.id),
     ["x", "y", "z"],

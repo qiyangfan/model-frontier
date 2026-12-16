@@ -539,7 +539,7 @@ function App() {
   // 导出附带数据时间与评分口径，保证日后可复核同一结论。
   const scopeLabel = useMemo(() => {
     const parts = [
-      `${SCORE_SOURCES.length} 榜多数对决 Bradley-Terry（主榜至少 ${analysis.requiredOpponents} 个有效对手，位次均值仅同分排序）`,
+      `${SCORE_SOURCES.length} 榜各一票·票权按同榜分差折算 Bradley-Terry（主榜至少 ${analysis.requiredOpponents} 个有效对手，位次均值仅同分排序）`,
       `至少 ${analysis.required} 榜`,
     ];
     if (excludeStale) parts.push("排除过期 / 失败缓存");
@@ -560,8 +560,14 @@ function App() {
       lastRefresh: data?.lastRefresh,
       scope: scopeLabel,
       minOpponents: analysis.requiredOpponents,
+      voteScales: analysis.voteScales,
     }),
-    [data?.lastRefresh, scopeLabel, analysis.requiredOpponents],
+    [
+      data?.lastRefresh,
+      scopeLabel,
+      analysis.requiredOpponents,
+      analysis.voteScales,
+    ],
   );
   // 稳定引用，避免 Rankings 内依赖该对象的 useMemo 每次渲染失效。
   const budget = useMemo(
@@ -735,7 +741,7 @@ function App() {
     },
     {
       title: (
-        <Tooltip title="Bradley-Terry 强度，Elo 尺度：中位模型 1000，400 分差约等于 10∶1 预测胜率；不是实测胜率或能力百分比。">
+        <Tooltip title="Bradley-Terry 强度，Elo 尺度：中位模型 1000，相差 400 分的两个模型对决，强者预计拿到约 91% 的胜份（胜份不是获胜概率）；不是实测胜率或能力百分比。">
           <span className="cursor-help underline decoration-dotted">
             PK 主积分
           </span>
@@ -857,11 +863,11 @@ function App() {
         <SettingOutlined aria-hidden="true" />
       </div>
       <p className="control-help text-[11px] leading-[1.9] max-760:col-span-full">
-        PK 多数对决：AA、Vals、LiveBench、Arena、ModelDial、SuperCLUE
-        各一票；至少两榜准入，双方共同有效榜单不足两个不比赛；主榜还要求至少{" "}
-        {analysis.requiredOpponents} 个有效对手。有效对局拟合 Bradley-Terry
-        强度并以 Elo
-        尺度显示；同分才按各榜位次均值排序。低样本模型保留原始战绩但不赋名次。实际对手集合可能不同，原始分差不混入积分。
+        PK 对决：AA、Vals、LiveBench、Arena、ModelDial、SuperCLUE
+        各一票，票按同榜分差折成票权；至少两榜准入，双方共同有效榜单不足两个不比赛；主榜还要求至少{" "}
+        {analysis.requiredOpponents} 个有效对手。有效对局按胜份拟合
+        Bradley-Terry 强度并以 Elo
+        尺度显示；同分才按各榜位次均值排序。低样本模型保留原始战绩但不赋名次。实际对手集合可能不同，原始分差只经固定票权曲线进入拟合。
       </p>
       <div className="h-[1px] bg-[#e9eef2] mt-[17px] mb-[20px] max-760:my-[6px] max-760:col-span-full" />
       <label className="block text-[11px] text-[#65808e] font-medium mb-[8px] max-760:mt-[6px] max-760:mb-0 max-760:self-center max-760:text-[10px]">
@@ -1169,7 +1175,7 @@ function App() {
         <div className="scoring-context">
           <span className="flex items-center gap-[8px] flex-wrap">
             <SettingOutlined aria-hidden="true" /> PK 主积分 · BT / Elo ·
-            六榜各一票 · 至少 {analysis.required} 榜 · 至少{" "}
+            六榜各一票 · 票权按分差折算 · 至少 {analysis.required} 榜 · 至少{" "}
             {analysis.requiredOpponents} 个有效对手
             {excludeStale ? " · 排除过期缓存" : ""}
           </span>
@@ -1886,26 +1892,29 @@ function App() {
             如何确定每榜票数？
           </h3>
           <p className="text-[12px] leading-[1.95] text-[#78909d] [overflow-wrap:anywhere]">
-            采用多数对决，六榜各一票，不提供任意权重推荐。所有页面和分享链接统一使用当前规则。
+            六榜各一票，票不再只看输赢方向：每张票按同榜分差折成票权——分差先除以该榜入围模型分数的典型差距（离散度）消除量纲，再经固定曲线折算，2
+            个离散度的分差给半票，更大的分差趋近整票、几乎相同的分数接近零票权。不提供任意权重推荐。所有页面和分享链接统一使用当前规则。
           </p>
           <h3 className="text-[15px] text-[#3d5a68] mt-[24px]">
             如何计算 PK 主积分？
           </h3>
           <p className="text-[12px] leading-[1.95] text-[#78909d] [overflow-wrap:anywhere]">
-            默认至少两榜准入。每对模型共同有效榜单不少于两榜才比赛，每榜一票；领先榜数多者胜，相同则平局，六榜
-            3∶3 时该场判平。把所有有效对局交给 Bradley-Terry
-            模型（平局半胜、Gamma(2,1) 弱先验）拟合相对强度，再以 Elo
-            尺度展示：中位模型 1000，400 分差约等于 10∶1
-            预测胜率。主榜还要求至少 {analysis.requiredOpponents}{" "}
+            默认至少两榜准入。每对模型共同有效榜单不少于两榜才比赛，每榜一票；一场对局的结果是按平均票权合成的胜份——险胜略高于一半，碾压接近满分；共同榜数多不增加这场对局的分量。把所有有效对局交给
+            Bradley-Terry 模型（按胜份记胜、Gamma(2,1)
+            弱先验）拟合相对强度，再以 Elo 尺度展示：中位模型 1000，相差 400
+            分的两个模型对决，强者预计拿到约 91%
+            的胜份。胜份不是获胜概率：险胜拿小份、碾压拿大份。主榜还要求至少{" "}
+            {analysis.requiredOpponents}{" "}
             个有效对手；不足者保留原始战绩与对手数，但不赋主榜名次、不参与前沿。无有效对手不赋分；对局图不连通时不给出跨组件的单一全局名次。
           </p>
           <p className="text-[12px] leading-[1.95] text-[#78909d] [overflow-wrap:anywhere]">
             BT
             按对手强度校正赛程，强队仍可能互相循环，因此等级分表示当前样本内的相对强度，不是实测胜率、正确率或能力百分比。现行
-            Copeland 胜率（100 ×（胜场 + 0.5 × 平场）÷
-            实际对手数）和名次只作为诊断保留在模型对比与
+            Copeland 胜率按净票权方向的裁决场次计（一场对局全部票权之和大于 0
+            记胜、小于 0 记负、恰为 0 记平；100 ×（胜场 + 0.5 × 平场）÷
+            实际对手数），和名次只作为诊断保留在模型对比与
             CSV，不进入主榜、前沿、同分排序或分享参数。BT
-            主积分相同才按已有榜单排名百分位的等权平均排序；位次均值只作同分排序，不作为额外一票，也不与主分再次合并。不足两榜的模型仍展示原始分，但不参加正式排名或前沿。对手集合可能不同，等级分的可比性弱于完整六榜样本；对比页展示共同榜数、票数、原始分与分差。位次均值不参与帕累托纵轴或支配判断。
+            主积分相同才按已有榜单排名百分位的等权平均排序；位次均值只作同分排序，不作为额外一票，也不与主分再次合并。不足两榜的模型仍展示原始分，但不参加正式排名或前沿。对手集合可能不同，等级分的可比性弱于完整六榜样本；对比页展示共同榜数、票数、票权、原始分与分差。位次均值不参与帕累托纵轴或支配判断。
           </p>
           <p className="text-[12px] leading-[1.95] text-[#78909d] [overflow-wrap:anywhere]">
             帕累托搜索只标注图中命中点并保留全部点位；厂商、文本和前沿条件只过滤下方模型表；预算只改变显示，成本切换不改变积分。过期或失败缓存排除开关会改变参赛样本，因此会重算积分。

@@ -1470,6 +1470,41 @@ a {
   background: #e2f3ec;
 }
 
+/* 分价档冠军行（ADR-0035）：布局与 .leader-row 同构，但档徽不是名次徽章——
+   刻意不用 .rank-badge 类，E2E「首行名次徽章=1」断言读的是下方完整榜单。 */
+.tier-champion-row {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 12px 0;
+  border-bottom: 1px solid #edf1f3;
+  min-height: 64px;
+}
+
+.tier-champion-row .model-link {
+  flex: 1;
+  min-width: 0;
+}
+
+.tier-champion-row > small {
+  flex: 1;
+  min-width: 0;
+}
+
+.tier-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #eef4f3;
+  color: #3d5a55;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .leader-row .model-link {
   flex: 1;
   min-width: 0;
@@ -1774,6 +1809,10 @@ a {
   }
 
   .leader-row {
+    gap: 10px;
+  }
+
+  .tier-champion-row {
     gap: 10px;
   }
 

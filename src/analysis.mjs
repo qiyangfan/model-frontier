@@ -144,8 +144,44 @@ export function combinedCost(model, profile, minSources = 3) {
     coverage: available.length,
   };
 }
-// 每榜只比较该榜原始分；同榜同分平票，缺失或估算条目不参与。
-export function majorityMatch(left, right, { sources = SCORE_SOURCES } = {}) {
+// ══════════ 主榜计票（ADR-0032：分差票权 + 胜份） ══════════
+// 每榜仍一票，但票不再只看符号：分差先除以该榜离散度消量纲，再经固定票权函数折成
+// 票权；一场对局的结果是胜份 = 0.5 + 平均票权 ÷ 2，直接进 Bradley-Terry。
+// 票权函数 tanh(z × atanh(0.5) ÷ 2) 的含义是「分差 2 个离散度处给半票」：
+// 0.5493… = atanh(0.5) 是纯数学换算；「2」取自实测——票的方向与其余榜共识的一致率
+// 在约 1.5 个离散度内近似正比、之后趋平，2 是平台的中点（模拟在 1.5–3 区间不可区分）。
+const VOTE_HALF_SHARE = 2;
+export function voteWeight(z) {
+  if (!Number.isFinite(z) || z === 0) return 0;
+  return Math.tanh((z * Math.atanh(0.5)) / VOTE_HALF_SHARE);
+}
+
+// 榜内离散度：该榜入围模型有效分的四分位距 ÷ 1.349（正态一致性换算），只用于消除
+// 各榜量纲；百分位取升序第 ⌊p × (n − 1)⌋ 个。四分位距为 0 时回退样本标准差；
+// 样本不足或全同分返回 0——此时该榜所有票的票权为 0。
+export function voteScale(values) {
+  const sorted = [...(values ?? [])]
+    .filter(Number.isFinite)
+    .sort((a, b) => a - b);
+  const n = sorted.length;
+  if (n < 2) return 0;
+  const q1 = sorted[Math.floor(0.25 * (n - 1))];
+  const q3 = sorted[Math.floor(0.75 * (n - 1))];
+  const iqr = q3 - q1;
+  if (iqr > 0) return iqr / 1.349;
+  const mean = sorted.reduce((sum, v) => sum + v, 0) / n;
+  const variance =
+    sorted.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (n - 1);
+  const sd = Math.sqrt(variance);
+  return sd > 0 ? sd : 0;
+}
+
+// 每榜只比较该榜原始分；分差经离散度归一后折成票权，缺失或估算条目不参与。
+export function majorityMatch(
+  left,
+  right,
+  { sources = SCORE_SOURCES, scales = {} } = {},
+) {
   const ballots = sources.map((source) => {
     const a = left.representatives[source],
       b = right.representatives[source];
@@ -155,13 +191,24 @@ export function majorityMatch(left, right, { sources = SCORE_SOURCES } = {}) {
       !a.estimated &&
       !b.estimated;
     const difference = valid ? a.score - b.score : null;
-    return { source, difference, vote: valid ? Math.sign(difference) : null };
+    const scale = scales[source] ?? 0;
+    const z = valid && scale > 0 ? difference / scale : 0;
+    return {
+      source,
+      difference,
+      vote: valid ? Math.sign(difference) : null,
+      z: valid ? z : null,
+      weight: valid ? voteWeight(z) : null,
+    };
   });
   const leftWins = ballots.filter((b) => b.vote === 1).length;
   const rightWins = ballots.filter((b) => b.vote === -1).length;
   const tied = ballots.filter((b) => b.vote === 0).length;
   const sharedSources = ballots.filter((b) => b.vote !== null).length;
   const complete = sharedSources >= 2;
+  const netWeight = ballots.reduce((sum, b) => sum + (b.weight ?? 0), 0);
+  // 胜份按共同榜数取平均而非求和：榜数多不增加这场对局在拟合里的分量。
+  const share = complete ? 0.5 + netWeight / (2 * sharedSources) : null;
   return {
     ballots,
     leftWins,
@@ -169,11 +216,14 @@ export function majorityMatch(left, right, { sources = SCORE_SOURCES } = {}) {
     tied,
     complete,
     sharedSources,
-    result: complete ? Math.sign(leftWins - rightWins) : null,
+    netWeight,
+    share,
+    // 裁决按净票权方向，只用于战绩与 Copeland 诊断，不进入拟合（拟合用胜份）。
+    result: complete ? Math.sign(netWeight) : null,
   };
 }
 
-function majorityRecords(models, sources = SCORE_SOURCES) {
+function majorityRecords(models, sources = SCORE_SOURCES, scales = {}) {
   const records = new Map(
     models.map((m) => [
       m.id,
@@ -194,8 +244,8 @@ function majorityRecords(models, sources = SCORE_SOURCES) {
   const contests = [];
   for (let i = 0; i < models.length; i++) {
     for (let j = i + 1; j < models.length; j++) {
-      const match = majorityMatch(models[i], models[j], { sources });
-      const { result } = match;
+      const match = majorityMatch(models[i], models[j], { sources, scales });
+      const { result, share } = match;
       if (result === null) continue;
       const a = records.get(models[i].id),
         b = records.get(models[j].id);
@@ -216,7 +266,7 @@ function majorityRecords(models, sources = SCORE_SOURCES) {
       contests.push({
         left: models[i].id,
         right: models[j].id,
-        result,
+        share,
       });
     }
   }
@@ -235,19 +285,14 @@ export function fitBradleyTerry(contests) {
     }
     return index.get(id);
   };
-  for (const { left, right, result } of contests) {
+  for (const { left, right, share } of contests) {
     const a = node(left),
       b = node(right);
     neighbors[a].push(b);
     neighbors[b].push(a);
-    if (result === 0) {
-      wins[a] += 0.5;
-      wins[b] += 0.5;
-    } else if (result > 0) {
-      wins[a] += 1;
-    } else {
-      wins[b] += 1;
-    }
+    // 左方记 share 胜、右方记 1 − share 胜；share ∈ {0, 0.5, 1} 时与只记胜负逐位一致。
+    wins[a] += share;
+    wins[b] += 1 - share;
   }
   const count = neighbors.length;
   if (!count)
@@ -337,8 +382,6 @@ export function analyze(
         return Number.isFinite(r?.score) && !r.estimated;
       }).length >= required,
   );
-  const { records: matches, contests } = majorityRecords(eligible);
-  const bt = fitBradleyTerry(contests);
   const pool = Object.fromEntries(
     sources.map((s) => [
       s,
@@ -348,6 +391,16 @@ export function analyze(
         .map((r) => r.score),
     ]),
   );
+  // 各榜离散度与百分位同用一份入围样本（ADR-0032），随结果输出，使票权可由原始分复算。
+  const voteScales = Object.fromEntries(
+    sources.map((s) => [s, voteScale(pool[s])]),
+  );
+  const { records: matches, contests } = majorityRecords(
+    eligible,
+    sources,
+    voteScales,
+  );
+  const bt = fitBradleyTerry(contests);
   const rows = models.map((m) => {
     const available = sources.filter((s) => {
       const r = m.representatives[s];
@@ -377,7 +430,7 @@ export function analyze(
     const reason = !covered
       ? `需要 ${required} 个有效榜单，目前 ${available.length} 个`
       : !valid
-        ? `多数对决至少需要 ${required} 榜共同有效的对手，当前没有对手`
+        ? `PK 对决至少需要 ${required} 榜共同有效的对手，当前没有对手`
         : !bt.connected
           ? `对局图分为 ${bt.components} 个互不相连的组，无法给出单一全局排名`
           : !rankEligible
@@ -439,6 +492,9 @@ export function analyze(
     const { records, contests: cohortContests } = majorityRecords(
       cohort,
       selectedSources,
+      // 票权函数与离散度沿用主榜（ADR-0032）：同一对模型在任一对照组里票权相同，
+      // 不按组重算，避免同名次在不同对照间不可比。
+      voteScales,
     );
     const cohortBt = fitBradleyTerry(cohortContests);
     const cohortPool = Object.fromEntries(
@@ -506,6 +562,7 @@ export function analyze(
     required,
     requiredOpponents: minOpponents,
     cohort: eligible.length,
+    voteScales,
     coverageCohorts,
     plotted: plotted.length,
     costProfile: profile,
@@ -561,6 +618,11 @@ export function csvExport(rows, meta = {}) {
   const minOpponents = Number.isFinite(meta.minOpponents)
     ? meta.minOpponents
     : 10;
+  // 离散度随方法说明导出：读者可从原始分复算任意一场的票权与胜份（ADR-0032）。
+  const scalesNote = SCORE_SOURCES.map((s) => {
+    const scale = meta.voteScales?.[s];
+    return `${NAMES[s]} ${Number.isFinite(scale) ? scale.toFixed(1) : "—"}`;
+  }).join("、");
   const btRanks = new Map(
     rankBy(rows, (r) => r.composite).map((r) => [r.id, r.rank]),
   );
@@ -613,7 +675,7 @@ export function csvExport(rows, meta = {}) {
         r.representatives.arena?.publishedAt,
         dataTime,
         scope,
-        `${SCORE_SOURCES.length} 榜多数对决 Bradley-Terry MAP（Gamma(2,1) 先验，平局半胜；PK主积分为 Elo 尺度，主榜至少 ${minOpponents} 个有效对手，位次均值仅同分排序）`,
+        `${SCORE_SOURCES.length} 榜各一票、票权按同榜分差折算（分差除以该榜离散度后经固定曲线折算，2 个离散度给半票）、对局结果为胜份的 Bradley-Terry MAP（Gamma(2,1) 先验；离散度 ${scalesNote}；胜/平/负按净票权方向裁决计数；PK主积分为 Elo 尺度，主榜至少 ${minOpponents} 个有效对手，位次均值仅同分排序）`,
         r.record?.wins,
         r.record?.draws,
         r.record?.losses,
@@ -683,110 +745,76 @@ export function sourceAudit(models, modelId, source) {
   };
 }
 
-// ══════════ ADR-0019：成本调整综合分与无脑选决策层（准入经 ADR-0021/0023 演进；缺榜罚分经 ADR-0026 移除） ══════════
-// 调整分 = composite − λ·log2(costIndex/100)。
-// ADR-0021 移除每榜短板线（原「塌方门」）：取值 0~50 认证与首选恒不变，且每榜否决权
-// 锚错专项。ADR-0023 移除 4/4 覆盖门，准入对齐天梯（≥2 榜有综合分 + 综合成本）。
-// ADR-0026 移除缺榜专项罚分（原 −15×缺榜数），理由是它站不住：
-//   1. 依据不可复现——「每补一榜综合分漂移 −15.4」用留一榜（当前五源快照，n=110）、
-//      历史覆盖增长事件（60 条历史记录里 70 次，带 n=3422 的对照组）、横截面三种互相
-//      独立的方法分别得到 −7.4 / +87.9 / 无单调因果，都对不上，量级差一个数量级。
-//   2. 实测无效——五源下性价比榜前 15 名只改变 1 个条目；覆盖 ≤3 榜的模型名次移动
-//      ≤3 位，且始终在第 17 名以后，罚与不罚都进不了头部。
-//   3. 本意是防「缺榜高估」，但缺榜的后果由拟合本身承担：共同有效榜不足 2 就不配对
-//      （见 majorityRecords），缺一榜等于直接减少可比的对手，低覆盖模型天然落到榜尾。
-//      罚分是同一作用上的第二道闸。
-// 覆盖面不再折成分数里的暗项，改为直接展示（Portal 的 N/5 榜、对比页的共同有效榜）。
-// floorPct 保留为描述字段。
-// 扫描取 6 个格点即精确：调整分对 λ 线性，上包络顶线更替只能发生在交叉点且必改变其所在
-// 区间端点的 argmax，故 [0,40] 连续区间内任何 argmax 更替都会在格点上显形，格点认证
-// 与连续认证等价、非近似。
-// λ=10：经三榜交叉 21 模型实测市场斜率 9.4±2.7/翻倍校准（2026-11-10，详见 docs/adr/0019）。
+// ══════════ ADR-0035：性价比分价档冠军（取代 ADR-0019 单答案决策层） ══════════
+// ADR-0019 的单答案层（调整分排序 + λ 认证 + 首选加冕，计价单位经 ADR-0033 改离散度）
+// 在真实数据上结构性失效，且不是参数可修复的问题：线性调整分 composite −
+// λ·离散度·log2(成本/100) 的 argmax 只能落在成本-质量凸包顶点上——当前入池模型的
+// 凸包只有最便宜与最强两个有意义端点，其余模型全部在两点连线下方（最好的中间选项仍低
+// 约 0.25 个离散度）。λ 无论取什么值，答案都在两极之间摇摆；认证（[0,1] 全区间
+// argmax 唯一）因两端交点必然落在区间中间而几乎永不可过——卡片永久输出
+// 「未认证 + 两极区间表」。λ 校准史（市场斜率两次实测、离散度计价）保留在 ADR 文档，
+// 代码不再承载。改为按价格档位给答案：档界只做分组、不做质量×价格折算，没有需要
+// 长期伺候的经验常数；每档给一个「该价位内综合分最高」，中间模型有名字，答案永不摇摆。
+// 档界定义在综合相对成本指数上（100 = 池中位价，ADR-0003 口径），默认 10/100/300
+// （即中位价的 0.1× / 1× / 3×）；模块级配置常量，新增/调整档位沿同一路径工作，
+// 不产生散落分支。档界只影响分组呈现，不影响任何分数、名次、前沿与导出。
+export const VALUE_TIER_BOUNDS = [10, 100, 300];
 
-export function adjustedScores(rows, { lambda = 10 } = {}) {
-  const out = rows.map((r) => {
-    const pct = Number.isFinite(r.composite)
-      ? Object.values(r.percentiles ?? {}).filter(Number.isFinite)
-      : [];
-    const floorPct = pct.length ? Math.min(...pct) : null;
-    const hasInput =
-      Number.isFinite(r.composite) && Number.isFinite(r.cost) && r.cost > 0;
-    const adjusted = hasInput
-      ? r.composite - lambda * Math.log2(r.cost / 100)
-      : null;
-    const eligible = hasInput;
-    const reason = !hasInput
-      ? (r.reason ?? "综合分或综合成本缺失，暂无法评估性价比")
-      : null;
-    return {
-      id: r.id,
-      name: r.name,
-      creator: r.creator,
-      // openWeights 透传：性价比卡「仅开源」快筛按此判定（展示层过滤，ADR-0023 批次）
-      openWeights: r.openWeights,
-      composite: r.composite,
-      cost: r.cost,
-      floorPct,
-      covered: pct.length,
-      complete: r.complete === true,
-      adjusted,
-      eligible,
-      reason,
-    };
-  });
-  return { lambda, rows: out };
+// 档名由档界派生（<0.1× / 0.1–1× / 1–3× / ≥3×），配置单源：改档界档名自动跟随。
+function tierLabel(low, high) {
+  const multiple = (v) => `${v / 100}×`;
+  if (high === Infinity) return `≥${multiple(low)}`;
+  if (low === 0) return `<${multiple(high)}`;
+  return `${low / 100}–${multiple(high)}`;
 }
 
-export function certifyNoBrainer(
-  scored,
-  { lambdaList = [0, 2.5, 5, 10, 20, 40] } = {},
-) {
-  const { rows, lambda } = scored;
-  const pool = rows.filter((r) => r.eligible);
-  const violations = [];
-  for (const a of pool) {
-    for (const b of pool) {
-      if (a.id === b.id) continue;
-      const dominates =
-        a.composite >= b.composite &&
-        a.cost <= b.cost &&
-        (a.composite > b.composite || a.cost < b.cost);
-      if (dominates && a.adjusted <= b.adjusted) violations.push([a.id, b.id]);
-    }
+// 分价档冠军。准入与天梯一致（ADR-0023）：有综合分（≥2 榜的拟合产物）+ 综合成本，
+// 缺榜不除名；缺综合分/成本的行不入榜、不占名次，仅返回数量供卡片尾部披露
+// （ADR-0020 语义，长尾逐个列出无信息量也不构成排名主张）。
+// 每档冠军 = 档内综合分最高，精确并列按名称升序兜底（与主榜 rankBy 兜底规则一致）；
+// 空档返回 champion=null，由卡片如实披露、不伪造冠军。rows（入池行）按综合分降序、
+// 名称升序续排完整榜单，渲染次序确定（不随输入顺序漂移）。
+export function valueTiers(rows, { bounds = VALUE_TIER_BOUNDS } = {}) {
+  const eligible = rows.filter(
+    (r) =>
+      Number.isFinite(r.composite) && Number.isFinite(r.cost) && r.cost > 0,
+  );
+  const out = eligible.map((r) => ({
+    id: r.id,
+    name: r.name,
+    creator: r.creator,
+    // openWeights 透传：性价比卡「仅开源」快筛按此判定（展示层过滤）
+    openWeights: r.openWeights,
+    composite: r.composite,
+    cost: r.cost,
+    // 覆盖榜数：行内 N/6 标注（available = 有效榜清单，与主榜口径同源）
+    covered: r.available?.length ?? 0,
+    complete: r.complete === true,
+  }));
+  const limits = [0, ...bounds, Infinity];
+  const tiers = [];
+  for (let i = 0; i < limits.length - 1; i++) {
+    const [low, high] = [limits[i], limits[i + 1]];
+    const members = out.filter(
+      (r) => r.cost >= low && (high === Infinity || r.cost < high),
+    );
+    const champion = members.length
+      ? [...members].sort(
+          (a, b) => b.composite - a.composite || a.name.localeCompare(b.name),
+        )[0]
+      : null;
+    tiers.push({
+      label: tierLabel(low, high),
+      low,
+      count: members.length,
+      champion,
+    });
   }
-  const sweep = lambdaList.map((lam) => {
-    let pick = null;
-    let value = -Infinity;
-    for (const r of pool) {
-      // 分档扫描与排序键同构：同一个 composite − λ·log2(cost/100)
-      const v = r.composite - lam * Math.log2(r.cost / 100);
-      if (v > value) {
-        value = v;
-        pick = r.id;
-      }
-    }
-    return { lambda: lam, pick, value };
-  });
-  const counts = {};
-  for (const s of sweep) counts[s.pick] = (counts[s.pick] ?? 0) + 1;
-  const pick =
-    pool.length === 0
-      ? null
-      : Object.entries(counts).sort((x, y) => y[1] - x[1])[0][0];
-  const certified =
-    pool.length > 0 &&
-    violations.length === 0 &&
-    new Set(sweep.map((s) => s.pick)).size === 1;
   return {
-    certified,
-    // 未认证时也返回多数档 pick：卡片明示「未认证」并展示 λ 区间图，由用户自选，
-    // 认证与否只改变展示文案，不隐藏答案来源（宪法第 1 条：不伪造单一答案）。
-    pick,
-    counts,
-    sweep,
-    violations,
-    poolSize: pool.length,
-    lambda,
+    bounds,
+    tiers,
+    rows: out,
+    excludedCount: rows.length - eligible.length,
   };
 }
 
@@ -797,7 +825,7 @@ export function certifyNoBrainer(
 // 「强编码×未接浏览器」模型构成拖累/对「高浏览器×弱编码」模型构成抬升，双向失真，删；
 // reasoning 与 coding 秩相关仅 0.448（n=29）——它是通用轴而非后端代理，混入即镜头漂移回
 // 综合，拒。LiveBench suites 整包发布（7 轴覆盖恒一致），轴选择不产生额外置 null。
-// 纯排序展示：编程口径无市场斜率校准，不产出调整分、不参与认证加冕。
+// 纯排序展示：编程视图不做成本折算（ADR-0035）。
 export function codingIndices(rows) {
   const AXES = ["coding", "long_agentic", "data_analysis"];
   const pools = Object.fromEntries(
@@ -825,30 +853,26 @@ export function codingIndices(rows) {
   return index;
 }
 
-// ADR-0020/0023：完整性价比榜单的单一排序。榜内（有综合分+成本，缺榜已罚）按
-// 调整分降序，并列按综合分降序、名称升序，渲染次序确定（不随输入顺序漂移）。
-// 无法评估的行（缺综合分或成本，如单榜模型）不入排序，仅返回数量供卡片披露——
-// 长尾逐个列出无信息量，也不构成任何排名主张。
+// ADR-0020/0035：完整性价比榜单的单一排序——综合分降序，精确并列按名称升序，
+// 渲染次序确定（不随输入顺序漂移）。无法评估的行已在 valueTiers 门外
+// （excludedCount 仅计数披露）。原调整分排序键随 ADR-0035 移除。
 // ADR-0022：view="coding" 时按编程分降序；缺编程分的沉到尾部（未实测不参与
-// 比较，也不消失——广度约束），彼此保持综合性价比序。
+// 比较，也不消失——广度约束），缺省排序回退综合分降序 + 名称兜底。
 export function valueRanking(
-  scored,
+  tiered,
   { view = "composite", coding = null } = {},
 ) {
-  const byAdjusted = (a, b) =>
-    b.adjusted - a.adjusted ||
-    b.composite - a.composite ||
-    a.name.localeCompare(b.name);
+  const byComposite = (a, b) =>
+    b.composite - a.composite || a.name.localeCompare(b.name);
   const byCoding = (a, b) => {
     const ca = coding?.get(a.id) ?? null;
     const cb = coding?.get(b.id) ?? null;
-    if (ca == null && cb == null) return byAdjusted(a, b);
+    if (ca == null && cb == null) return byComposite(a, b);
     if (ca == null) return 1;
     if (cb == null) return -1;
-    return cb - ca || byAdjusted(a, b);
+    return cb - ca || byComposite(a, b);
   };
-  const cmp = view === "coding" ? byCoding : byAdjusted;
-  const ranked = scored.rows.filter((r) => r.eligible).sort(cmp);
-  const excludedCount = scored.rows.length - ranked.length;
-  return { ranked, excludedCount };
+  const cmp = view === "coding" ? byCoding : byComposite;
+  const ranked = [...tiered.rows].sort(cmp);
+  return { ranked, excludedCount: tiered.excludedCount };
 }
