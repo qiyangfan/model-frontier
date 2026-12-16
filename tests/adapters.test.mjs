@@ -745,13 +745,12 @@ test("Arena accepts negative ratings and unknown licenses without inventing open
   assert.equal(r.rows[1].creator, "未披露");
   assert.equal(r.rows[0].openWeights, null);
 });
-test("Arena rejects missing overall split, duplicates and mixed publish dates", () => {
+test("Arena rejects missing overall split and mixed publish dates", () => {
   assert.throws(() => parseArena("nope"), /模型列表不是数组/);
   assert.throws(
     () => parseArena([arenaRow({ category: "webdev" })]),
     /缺少文本 overall 总榜/,
   );
-  assert.throws(() => parseArena([arenaRow(), arenaRow()]), /重复配置/);
   assert.throws(
     () =>
       parseArena([
@@ -762,6 +761,58 @@ test("Arena rejects missing overall split, duplicates and mixed publish dates", 
         }),
       ]),
     /发布日期不一致/,
+  );
+});
+test("Arena same-name duplicates resolve to the most-voted row (ADR-0034)", () => {
+  // 同名不同票：保留票数多的既有聚合行，丢弃刚播种的新行（不按分取——新行常虚高）
+  const r = parseArena([
+    arenaRow({
+      model_name: "Qwen3.8-27B",
+      rating: 1443.14,
+      rating_lower: 1418.7,
+      rating_upper: 1467.6,
+      vote_count: 562,
+    }),
+    arenaRow({
+      model_name: "Qwen3.8-27B",
+      rating: 1437.79,
+      vote_count: 41107,
+      rating_lower: 1433,
+      rating_upper: 1442,
+    }),
+    arenaRow({ model_name: "Solo" }),
+  ]);
+  assert.equal(r.rows.length, 2);
+  const q = r.rows.find((x) => x.rawId === "Qwen3.8-27B");
+  assert.equal(q.score, 1437.79);
+  assert.equal(q.voteCount, 41107);
+  // 去重显式留痕：notes 追加一条，不是静默选择
+  assert.ok(r.notes.at(-1).includes("票数最多"));
+  // 同名同票并列：取先出现者，去重为 1 行
+  const tie = parseArena([arenaRow(), arenaRow()]);
+  assert.equal(tie.rows.length, 1);
+  assert.ok(tie.notes.at(-1).includes("票数最多"));
+  // 同名但发布日期不同：仍整体拒绝（混合快照红线不变，去重不越权）
+  assert.throws(
+    () =>
+      parseArena([
+        arenaRow({ model_name: "Dup", vote_count: 10 }),
+        arenaRow({
+          model_name: "Dup",
+          vote_count: 500,
+          leaderboard_publish_date: "2026-10-08",
+        }),
+      ]),
+    /发布日期不一致/,
+  );
+  // 重复组里混入无效行：有效性校验先于去重，照旧拒绝
+  assert.throws(
+    () =>
+      parseArena([
+        arenaRow({ model_name: "Dup" }),
+        arenaRow({ model_name: "Dup", rating: Number.NaN }),
+      ]),
+    /无效的模型、评分、票数、区间或发布日期/,
   );
 });
 test("Arena rejects invalid names, ratings, intervals, votes and dates instead of clipping them", () => {

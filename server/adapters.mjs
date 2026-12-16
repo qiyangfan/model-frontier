@@ -701,9 +701,8 @@ export function parseArena(data) {
     throw new Error("Arena 数据格式变化：模型列表不是数组");
   const overall = data.filter((r) => r?.category === "overall");
   if (!overall.length) throw new Error("Arena 数据缺少文本 overall 总榜");
-  const names = new Set();
-  const dates = new Set();
-  const rows = overall.map((r) => {
+  // 逐行有效性校验先于去重：重复组里的坏行照旧拒绝，不给无效行开脱
+  for (const r of overall) {
     if (
       typeof r.model_name !== "string" ||
       !r.model_name.trim() ||
@@ -723,9 +722,32 @@ export function parseArena(data) {
             : `第 ${overall.indexOf(r) + 1} 行（无有效名称）`
         }`,
       );
-    if (names.has(r.model_name)) throw new Error("Arena 文本总榜存在重复配置");
-    names.add(r.model_name);
-    dates.add(r.leaderboard_publish_date);
+  }
+  // 同名多行取票数最多者（ADR-0034）：票数是数据自带的置信度信号，确定性且
+  // 不造数（2026-12-15 快照实测上游出现同名双行并存：562 票宽区间的新播种配置
+  // 与 41107 票窄区间的既有聚合行）。不按分数取——宽区间新行常带虚高 rating，
+  // 按分取会系统性偏新弃旧。去重显式留痕（日志 + notes），不是静默选择。
+  const byName = new Map();
+  for (const r of overall) {
+    const list = byName.get(r.model_name);
+    if (list) list.push(r);
+    else byName.set(r.model_name, [r]);
+  }
+  let deduped = 0;
+  const picked = [];
+  for (const [name, list] of byName) {
+    if (list.length === 1) {
+      picked.push(list[0]);
+      continue;
+    }
+    deduped += list.length - 1;
+    const best = list.reduce((a, b) => (b.vote_count > a.vote_count ? b : a));
+    console.warn(
+      `Arena 同名配置多行，取票数最多者：${name} ×${list.length}（保留 ${best.vote_count} 票的那行）`,
+    );
+    picked.push(best);
+  }
+  const rows = picked.map((r) => {
     // 真实快照存在空串 organization；空串会穿透 ?? 链变成空 creator，必须先归一化
     const organization =
       typeof r.organization === "string" && r.organization.trim()
@@ -749,16 +771,23 @@ export function parseArena(data) {
       url: SOURCE_INFO.arena.url,
     };
   });
+  // 发布日期不一致仍整体拒绝（混合快照红线不变，同名不同日也拒）
+  const dates = new Set(overall.map((r) => r.leaderboard_publish_date));
   if (dates.size !== 1)
     throw new Error("Arena 文本总榜发布日期不一致，拒绝混合快照");
+  const notes = [
+    "Arena 官方 Hugging Face 数据集 text / latest / overall；每模型族取非估算、非历史且分数最高的配置。",
+    "人类盲测偏好评分；票数和区间仅属于 Arena，不是综合评分置信度。Arena 未提供任务成本。",
+  ];
+  if (deduped > 0)
+    notes.push(
+      `同名配置多行，已按票数最多者取行（本次去重 ${deduped} 行，ADR-0034）`,
+    );
   return {
     rows,
     sourceDate: [...dates][0],
     ingestFormat: ARENA_FORMAT,
-    notes: [
-      "Arena 官方 Hugging Face 数据集 text / latest / overall；每模型族取非估算、非历史且分数最高的配置。",
-      "人类盲测偏好评分；票数和区间仅属于 Arena，不是综合评分置信度。Arena 未提供任务成本。",
-    ],
+    notes,
   };
 }
 // ModelDial 的 Coding 榜是站点唯一的客户端渲染榜单，数据全在 /data/overview.json。
