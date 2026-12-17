@@ -33,6 +33,7 @@ import {
 import { SCORE_SOURCES } from "../shared/sources.mjs";
 import {
   codingIndices,
+  costDollarAnchor,
   csvExport,
   valueRanking,
   valueTiers,
@@ -244,6 +245,9 @@ export function Overview({
   // 原单答案决策层（调整分排序 + 认证 + 首选加冕）经实证结构性失效，整体移除——
   // 线性调整分的首选只能是成本-质量两极端之一，答案随 λ 摇摆且认证几乎永不可过。
   const verdict = useMemo(() => valueTiers(analysis.rows), [analysis.rows]);
+  // 档界美元换算锚（ADR-0035 决策 7）：当前成本口径可用来源中位数的几何平均，
+  // 只用于把 0.1× / 1× / 3× 折成美元直觉，不参与分组与计分；有效来源不足时隐藏。
+  const dollarAnchor = costDollarAnchor(analysis.costProfile);
   // 编程优先视图（ADR-0022 经修订）：LiveBench 编程/长程代理/数据分析三轴均分百分位。
   // 视图切换不持久化——纯显示状态，与成本口径（跨会话语义）不同层级。
   const [valueView, setValueView] = useState("composite");
@@ -448,6 +452,20 @@ export function Overview({
                   ，每档列出该价位内综合分最高的模型；下方完整榜单按综合分排列、不做成本折算，成本倍数并排自行对照。实测不全的模型不额外扣分，覆盖见行内标注。
                 </p>
               )}
+              {dollarAnchor != null ? (
+                <p className="m-0 mb-[10px] text-[11px] leading-[1.9] text-[#627987] max-760:text-[10px]">
+                  换算参考：当前成本口径可用来源中位数的几何平均约{" "}
+                  {money(dollarAnchor)}
+                  ／任务（随快照更新），档界{" "}
+                  {verdict.bounds
+                    .map((b) => `${b / 100}×`)
+                    .join(" / ")} 约合{" "}
+                  {verdict.bounds
+                    .map((b) => money((b * dollarAnchor) / 100))
+                    .join(" / ")}
+                  ；成本倍数为准确口径。
+                </p>
+              ) : null}
               <CreatorChips
                 chips={valueChips}
                 creator={valueFilter}
@@ -482,7 +500,9 @@ export function Overview({
                         </>
                       ) : (
                         <small className="text-[12px] leading-[1.9] text-[#627987] max-760:text-[11px]">
-                          该档暂无具备综合分与综合成本的候选
+                          {t.champion
+                            ? "原档冠军未通过当前筛选"
+                            : "该档暂无具备综合分与综合成本的候选"}
                         </small>
                       )}
                     </div>

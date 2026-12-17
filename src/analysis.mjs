@@ -818,6 +818,19 @@ export function valueTiers(rows, { bounds = VALUE_TIER_BOUNDS } = {}) {
   };
 }
 
+// ADR-0035 决策 7：档界美元换算锚取当前 profile 中有效成本来源中位数的几何平均，
+// 只用于把当前口径的 0.1× / 1× / 3× 折成美元直觉，不参与分组与计分；
+// 有效来源不足 2 时返回 null，卡片隐藏换算行。
+export function costDollarAnchor(profile) {
+  const medians = Object.values(profile?.medians ?? {}).filter(
+    (v) => Number.isFinite(v) && v > 0,
+  );
+  if (medians.length < 2) return null;
+  return Math.exp(
+    medians.reduce((sum, v) => sum + Math.log(v), 0) / medians.length,
+  );
+}
+
 // ADR-0022（经 2026-11-11 修订）：编程优先排序视图。编程分 = LiveBench「编程 / 长程代理 /
 // 数据分析」三轴均分百分位（后端编码三件套：算法编码 + 长任务代理 + 数据处理/SQL；与榜单
 // 百分位同刻度 0~100）；任一轴缺失即 null——未实测的能力不虚构。轴选型锚定 owner 后端场景：

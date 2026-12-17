@@ -125,6 +125,25 @@ test("name grammar joins inference effort but preserves releases and dates", () 
   );
   assert.equal(familyKey("Muse Wonder 1.0"), familyKey("Wonder"));
 });
+test("Unicode model names remain visible and separate unless their full names normalize equally", () => {
+  assert.equal(familyKey("千问"), "千问");
+  assert.equal(familyKey("智谱GLM-5.4"), "智谱glm54");
+  assert.notEqual(familyKey("智谱GLM-5.4"), familyKey("GLM-5.4"));
+  assert.equal(familyKey("cafe\u0301"), familyKey("café"));
+  assert.equal(familyKey("कि"), "कि");
+  assert.equal(familyKey("Qwen 3.8 Max"), familyKey("Qwen-3.8-Max"));
+
+  const models = aggregate({
+    aa: {
+      rows: [
+        { name: "千问", score: 1 },
+        { name: "Qwen", score: 2 },
+      ],
+    },
+  });
+  assert.equal(models.length, 2);
+  assert.ok(models.some((model) => model.id === "千问"));
+});
 test("creator-prefixed AA names join the same family only when the suffix is cross-source", () => {
   const g = aggregate({
     aa: {
@@ -216,7 +235,102 @@ test("an Arena-only model joins the library with its own evidence as fallback", 
   assert.equal(g[0].name, "Arena Only 1");
   assert.equal(g[0].creator, "Mystery Lab");
 });
-test("representative cost stays bound to the chosen variant and estimates are secondary", () => {
+test("highest disclosed effort wins within a source, with its cost kept on the same configuration", () => {
+  const models = aggregate({
+    aa: {
+      rows: [
+        {
+          name: "Model 7 (high)",
+          configuration: "Model 7 (High)",
+          score: 42,
+          costTask: 2,
+        },
+        {
+          name: "Model 7 (max)",
+          configuration: "Model 7 (Max)",
+          score: 40,
+          costTask: null,
+        },
+        {
+          name: "Model 7 (minimal)",
+          configuration: "Model 7 (Minimal)",
+          score: 45,
+          costTask: 1,
+        },
+      ],
+    },
+  });
+  assert.equal(models[0].representatives.aa.name, "Model 7 (max)");
+  assert.equal(models[0].representatives.aa.score, 40);
+  assert.equal(models[0].representatives.aa.costTask, null);
+});
+test("unknown effort or mixed reasoning modes keep the established highest-score choice", () => {
+  const unknown = aggregate({
+    aa: {
+      rows: [
+        { name: "Model 8", configuration: "default", score: 50 },
+        { name: "Model 8 (max)", configuration: "max", score: 45 },
+      ],
+    },
+  });
+  assert.equal(unknown[0].representatives.aa.name, "Model 8");
+
+  const mixedModes = aggregate({
+    aa: {
+      rows: [
+        {
+          name: "Model 9 (high)",
+          configuration: "Model 9 (High, Reasoning)",
+          score: 60,
+        },
+        {
+          name: "Model 9 (max)",
+          configuration: "Model 9 (Max, Non-reasoning)",
+          score: 50,
+        },
+      ],
+    },
+  });
+  assert.equal(mixedModes[0].representatives.aa.name, "Model 9 (high)");
+});
+test("different source effort labels stay in one family with one representative each", () => {
+  const models = aggregate({
+    aa: {
+      rows: [{ name: "Model 10 (max)", score: 40, costTask: 4 }],
+    },
+    livebench: {
+      rows: [{ name: "Model 10 (high)", score: 70, costTask: 2 }],
+    },
+  });
+  assert.equal(models.length, 1);
+  assert.equal(models[0].coverage, 2);
+  assert.equal(models[0].representatives.aa.name, "Model 10 (max)");
+  assert.equal(models[0].representatives.livebench.name, "Model 10 (high)");
+});
+test("when no scored variant exists, the highest explicit effort still selects its own cost", () => {
+  const models = aggregate({
+    aa: {
+      rows: [
+        {
+          name: "Model 11 (low)",
+          configuration: "Model 11 (Low)",
+          score: null,
+          costTask: 1,
+        },
+        {
+          name: "Model 11 (high)",
+          configuration: "Model 11 (High)",
+          score: null,
+          costTask: 2,
+        },
+      ],
+    },
+  });
+  assert.equal(models[0].representatives.aa.name, "Model 11 (high)");
+  assert.equal(models[0].representatives.aa.score, null);
+  assert.equal(models[0].representatives.aa.costTask, 2);
+});
+test("measured active configuration still outranks estimated or historical data", () => {
   const g = aggregate({
     aa: {
       rows: [
@@ -579,9 +693,35 @@ test("csv export leaves the data time empty instead of throwing on a corrupted t
 import {
   VALUE_TIER_BOUNDS,
   codingIndices,
+  costDollarAnchor,
   valueRanking,
   valueTiers,
 } from "../src/analysis.mjs";
+
+test("costDollarAnchor: 可用成本来源中位数的几何平均；不足 2 个来源时返回 null", () => {
+  // 合成中位数验 GM 数学；实况锚值随快照漂移，不在单测钉数
+  const anchor = costDollarAnchor({
+    medians: { aa: 1.576, vals: 3.55, livebench: 0.862, modeldial: 10.477 },
+  });
+  const expected = Math.exp(
+    (Math.log(1.576) + Math.log(3.55) + Math.log(0.862) + Math.log(10.477)) / 4,
+  );
+  assert.ok(Math.abs(anchor - expected) < 1e-12);
+  assert.ok(Math.abs(anchor * 3 - 8) < 0.05);
+  // 非有限 / 非正中位数剔除后再计；剩余可用源不足 2 → null
+  assert.ok(
+    Math.abs(
+      costDollarAnchor({
+        medians: { aa: 1.5, vals: null, livebench: 0, modeldial: 6 },
+      }) - Math.sqrt(1.5 * 6),
+    ) < 1e-12,
+  );
+  assert.equal(
+    costDollarAnchor({ medians: { aa: 1.5, vals: null, livebench: 0 } }),
+    null,
+  );
+  assert.equal(costDollarAnchor(undefined), null);
+});
 
 test("valueTiers: 分价档分组与档冠军——默认档界 [10,100,300]，冠军=档内综合分最高，精确并列名称兜底", () => {
   assert.deepEqual(VALUE_TIER_BOUNDS, [10, 100, 300]);

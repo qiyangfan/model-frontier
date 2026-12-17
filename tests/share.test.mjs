@@ -20,7 +20,7 @@ test("full share state survives an encode/decode round trip", () => {
     coverageMaskId: "aa+vals",
     budgetSource: "aa",
     budgetLimit: 1.5,
-    selection: ["a", "b"],
+    selection: ["a", "b", "千问"],
   };
   const round = decodeShareState(shareHash("rankings", state));
   assert.equal(round.page, "rankings");

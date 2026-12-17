@@ -259,6 +259,23 @@ test("Arena's lowercase MiniMax creator counts toward the vendor filter", () => 
   );
   assert.deepEqual(filterModels(rows, { creators: ["MiniMax"] }), rows);
 });
+test("Z.ai aliases count and filter under the GLM vendor chip", () => {
+  const models = aggregate({
+    aa: {
+      rows: [
+        { name: "GLM 5.3 Flash", creator: "Z.ai", score: 42 },
+        { name: "GLM 5.4", creator: "Z AI", score: 44 },
+      ],
+    },
+  });
+  const rows = nativeRanking(models, "aa");
+  assert.equal(models[0].creator, "Z AI");
+  assert.equal(
+    vendorChipCounts(rows).find((chip) => chip.value === "Z AI").count,
+    2,
+  );
+  assert.deepEqual(filterModels(rows, { creators: ["Z AI"] }), rows);
+});
 test("native ranking gives ties the same position and no position for missing total score", () => {
   const rows = nativeRanking(
     [

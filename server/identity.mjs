@@ -4,7 +4,9 @@ import { selectRepresentative } from "../shared/representatives.mjs";
 // This is a name grammar, not a list of permitted models. Unknown families stay visible.
 export function familyKey(name) {
   let s = String(name)
+    .normalize("NFC")
     .toLowerCase()
+    .normalize("NFC")
     .replace(/\bnonthinking\b|\bthinking\b(?=\))/g, "non-reasoning");
   s = s.replace(
     /\((?:max|xhigh|high|medium|low|minimal|reasoning|non-reasoning|nonthinking|thinking)(?:\s+with\s+fallback)?(?:[,\s]+\d+k)?\)/g,
@@ -18,7 +20,7 @@ export function familyKey(name) {
     .replace(/\(preview\)/g, "preview")
     .replace(/^wonder\b/, "muse wonder")
     .replace(/^muse[- ]wonder[- ]1\.0$/, "muse wonder");
-  return s.replace(/[^a-z0-9]/g, "");
+  return s.replace(/[^\p{L}\p{M}\p{N}]/gu, "");
 }
 // 跨源别名：厂商名只在「去掉前缀后的名字确实出现在别的来源」时才算前缀。
 // 例：AA 叫 Tencent Hy4，其他三榜叫 Hy4；而 Mistral Large 4 的 Mistral 是模型名
@@ -79,7 +81,8 @@ export function aggregate(sources) {
     .map((g) => {
       const representatives = {};
       for (const [source, rows] of Object.entries(g.records)) {
-        // Measured scores before estimates; active before deprecated; then best score.
+        // Same-source representative selection: measured and active variants take priority;
+        // comparable efforts prefer the highest explicit level, otherwise the best score.
         representatives[source] = selectRepresentative(rows);
       }
       const preferred =

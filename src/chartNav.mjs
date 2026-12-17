@@ -1,4 +1,34 @@
-// 前沿图导航交互的纯函数：滚轮分流、缩放窗口判定与按钮缩放范围。
+// 前沿图导航交互与显示前沿的纯函数。
+import { pareto } from "./analysis.mjs";
+import { isDomesticCreator } from "./presentation.mjs";
+
+export const visibleFrontiers = (
+  rows,
+  { focus = "all", visibility = {} } = {},
+) => {
+  const candidates = rows.filter(
+    (r) =>
+      r.plottable &&
+      (focus !== "openOnly" || r.openWeights === true) &&
+      (focus !== "cnOnly" || isDomesticCreator(r.creator)) &&
+      visibility[r.openWeights === true ? "开放权重" : "闭源 / 未确认"] !==
+        false &&
+      (visibility["国产"] !== false ||
+        focus === "cnOnly" ||
+        !isDomesticCreator(r.creator)),
+  );
+  return {
+    global: new Set(pareto(candidates).map((r) => r.id)),
+    open: new Set(
+      pareto(candidates.filter((r) => r.openWeights === true)).map((r) => r.id),
+    ),
+    cn: new Set(
+      pareto(candidates.filter((r) => isDomesticCreator(r.creator))).map(
+        (r) => r.id,
+      ),
+    ),
+  };
+};
 
 // 滚轮分流判定。⌘（metaKey）与 Ctrl 同等视为缩放意图；macOS 触控板捏合以合成
 // Ctrl 滚轮事件到达，无需单独识别。echarts 6.1 自带的 `'ctrl'` 绑定只映射原生

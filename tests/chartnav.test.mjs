@@ -4,6 +4,7 @@ import {
   dominationZoneVisible,
   isZoomed,
   scaledRange,
+  visibleFrontiers,
   wheelZoomGate,
 } from "../src/chartNav.mjs";
 
@@ -45,6 +46,43 @@ test("isZoomed：任一轴偏离全范围即为已缩放", () => {
   );
   // 缺失范围的条目（未初始化）按全范围处理
   assert.equal(isZoomed([{}, { start: 0, end: 100 }]), false);
+});
+
+test("visibleFrontiers: class visibility changes the displayed curve without applying budget filters", () => {
+  const rows = [
+    {
+      id: "open-best",
+      cost: 2,
+      budgetCost: 1,
+      composite: 8,
+      openWeights: true,
+      plottable: true,
+    },
+    {
+      id: "closed-best",
+      cost: 1,
+      budgetCost: 5,
+      composite: 9,
+      openWeights: false,
+      plottable: true,
+    },
+  ];
+  const full = visibleFrontiers(rows, { focus: "all", visibility: {} });
+  assert.deepEqual([...full.global], ["closed-best"]);
+
+  const closedHidden = visibleFrontiers(rows, {
+    focus: "all",
+    visibility: { "闭源 / 未确认": false },
+  });
+  assert.deepEqual([...closedHidden.global], ["open-best"]);
+
+  // 图表预算可按另一成本来源过滤，因此不得拿 budgetRows 重算前沿成员。
+  const budgetRows = rows.filter((row) => row.budgetCost <= 2);
+  assert.deepEqual(
+    budgetRows.map((row) => row.id),
+    ["open-best"],
+  );
+  assert.deepEqual([...full.global], ["closed-best"]);
 });
 
 test("dominationZoneVisible：全部模型视图绘制斩杀区，约束视图不绘制", () => {

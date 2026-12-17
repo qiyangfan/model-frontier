@@ -1,4 +1,5 @@
 import { NAMES } from "./presentation.mjs";
+import { configurationSettings } from "../shared/configuration.mjs";
 export const CACHE_MAX_AGE_HOURS = 24;
 export function sourceHealth(source, now = Date.now()) {
   const timestamp = Date.parse(source?.fetchedAt ?? "");
@@ -44,38 +45,10 @@ export function configurationAssessment(model) {
     .filter(([s]) => Object.hasOwn(NAMES, s))
     .map(([source, r]) => {
       const configuration = r.configuration ?? r.name ?? "";
-      const normalized = configuration.trim().toLowerCase();
-      // 只解析设置括号、明确末尾设置或独立 effort 值，避免把模型名中的 High / Thinking 当作档位。
-      const standalone =
-        /^(?:xhigh|max|high|medium|low|minimal|reasoning|non-reasoning|thinking|nonthinking)$/.test(
-          normalized,
-        )
-          ? normalized
-          : "";
-      const suffix =
-        normalized.match(
-          /[-\s](xhigh|max|high|medium|low|minimal|non-reasoning|reasoning|thinking|nonthinking)(?:[-\s]\d+k)?$/,
-        )?.[1] ?? "";
-      const text = [
-        standalone,
-        ...(normalized.match(/\([^)]*\)/g) ?? []),
-        suffix,
-      ].join(" ");
-      const effort =
-        text.match(
-          /(?:^|[\s(,\-])(xhigh|max|high|medium|low|minimal)(?=$|[\s),\-])/,
-        )?.[1] ?? null;
-      const mode = /non[-\s]?reasoning|non[-\s]?thinking/.test(text)
-        ? "non-reasoning"
-        : /\breasoning\b|\bthinking\b/.test(text)
-          ? "reasoning"
-          : null;
       return {
         source,
         configuration,
-        effort,
-        mode,
-        fallback: /\bfallback\b/.test(text),
+        ...configurationSettings(configuration),
       };
     });
   const efforts = [...new Set(entries.map((x) => x.effort).filter(Boolean))];

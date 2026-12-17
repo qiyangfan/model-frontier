@@ -121,6 +121,24 @@ test("retention keeps independent snapshots and model-specific raw observations"
   );
   assert.equal(history.view({ recordId: "unknown" }).selected, null);
 });
+test("history queries retain Unicode model IDs for observations and changes", async (t) => {
+  const { history } = await setup(t);
+  const snapshot = {
+    aa: {
+      fetchedAt: "2026-10-15T00:00:00Z",
+      rows: [{ name: "千问", score: 10, costTask: 1 }],
+    },
+  };
+  await history.load(snapshot);
+  const next = structuredClone(snapshot);
+  next.aa.rows[0].score = 11;
+  await history.capture(next);
+
+  const selected = history.view({ modelId: "千问" }).selected;
+  assert.equal(selected.items[0].modelId, "千问");
+  assert.equal(selected.observations[0].name, "千问");
+  assert.equal(selected.observations[0].score, 11);
+});
 test("history keeps creator so creator-prefixed rows resolve to the same model", async (t) => {
   const { history } = await setup(t);
   const snapshot = {

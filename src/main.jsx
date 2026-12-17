@@ -1320,6 +1320,7 @@ function App() {
                 ) : chartRows.some((r) => r.plottable) ? (
                   <Chart
                     rows={chartRows}
+                    frontierRows={analysis.rows}
                     focus={focus}
                     onSelect={setSelected}
                     chartRef={chartRef}
@@ -1949,7 +1950,8 @@ function App() {
           </h3>
           <p className="text-[12px] leading-[1.95] text-[#78909d] [overflow-wrap:anywhere]">
             配置提示只比较明确披露的 effort
-            和推理模式；相同档位标签不代表统一实验。默认保留历史与失败回退缓存，允许主动排除。过期缓存指超过
+            和推理模式；同一来源的可比配置取最高已披露
+            effort，能力分与成本始终对应同一条配置。档位未披露或推理模式不一致时按最高分选择，不推断未知档位；相同档位标签也不代表统一实验。默认保留历史与失败回退缓存，允许主动排除。过期缓存指超过
             24
             小时未成功获取，排除时同时移除其能力与成本证据；不按源站发布日期自动扣分。快照仅记录实际观察的源配置变化，相同数据不重复保存；起始快照可来自已有缓存，不补造过去历史。
           </p>
@@ -1971,8 +1973,10 @@ function App() {
             版本与统计边界
           </h3>
           <p className="text-[12px] leading-[1.95] text-[#78909d] [overflow-wrap:anywhere]">
-            名称只去除推理 effort 后缀，保留日期、Preview、Vision
-            等发布区别。无法确认的名称不会模糊合并。模型族的不同推理配置单独保留；各站采用各自协议，部分
+            名称先规范大小写与 Unicode
+            组合形式，归并键保留字母、数字和组合符号并去掉空格、标点；明确的推理
+            effort 后缀会移除，日期、Preview、Vision
+            等发布区别保留。无法确认的名称不会模糊合并。模型族的不同推理配置单独保留；各站采用各自协议，部分
             Anthropic 数据含 fallback。没有为 BT
             等级分伪造置信区间，也不把微小分差解释为统计显著；低覆盖模型的 Elo
             差异应结合对手数与共同榜覆盖阅读。
