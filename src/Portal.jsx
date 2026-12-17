@@ -268,14 +268,24 @@ export function Overview({
       .map((r, i) => ({ r, rank: i + 1 }))
       .filter(({ r }) => pred(r));
   }, [ranking.ranked, valueFilter]);
-  // 冠军区与列表同受快筛作用：冠军被筛走时该档按空档口径披露（不伪造在档）。
+  // 各档冠军按当前快筛后的候选重新计算；榜单名次仍保持全榜口径。
   const championTiers = useMemo(() => {
-    const pred = valueFilterPredicate(valueFilter);
-    return verdict.tiers.map((t) => ({
-      ...t,
-      shown: t.champion ? pred(t.champion) : false,
-    }));
-  }, [verdict.tiers, valueFilter]);
+    const candidates = ranking.ranked.filter(valueFilterPredicate(valueFilter));
+    return verdict.tiers.map((tier, index, tiers) => {
+      const high = tiers[index + 1]?.low ?? Infinity;
+      const members = candidates.filter(
+        (r) => r.cost >= tier.low && r.cost < high,
+      );
+      return {
+        ...tier,
+        count: members.length,
+        champion:
+          [...members].sort(
+            (a, b) => b.composite - a.composite || a.name.localeCompare(b.name),
+          )[0] ?? null,
+      };
+    });
+  }, [verdict.tiers, ranking.ranked, valueFilter]);
   const valueChips = useMemo(
     () => [
       {
@@ -484,7 +494,7 @@ export function Overview({
                   {championTiers.map((t) => (
                     <div className="tier-champion-row" key={t.low}>
                       <span className="tier-badge">{t.label}</span>
-                      {t.champion && t.shown ? (
+                      {t.champion ? (
                         <>
                           {nameCell(t.champion, onSelect)}
                           <div className="leader-score">
@@ -500,9 +510,7 @@ export function Overview({
                         </>
                       ) : (
                         <small className="text-[12px] leading-[1.9] text-[#627987] max-760:text-[11px]">
-                          {t.champion
-                            ? "原档冠军未通过当前筛选"
-                            : "该档暂无具备综合分与综合成本的候选"}
+                          该档暂无具备综合分与综合成本的候选
                         </small>
                       )}
                     </div>

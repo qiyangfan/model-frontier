@@ -94,20 +94,8 @@ try {
   await cnChip.waitFor();
   const rowsAll = await valueCard.locator(".leader-row").count();
   assert.ok(rowsAll >= 1);
-  let hiddenChampionSeen = false;
   for (const chip of [openChip, cnChip]) {
     if (await chip.isDisabled()) continue;
-    const championsBefore = await valueCard
-      .locator(".tier-champion-row")
-      .evaluateAll((tiers) =>
-        tiers.map((tier) => ({
-          champion:
-            tier
-              .querySelector(".model-link")
-              ?.textContent.replace(/\s+/g, " ")
-              .trim() ?? null,
-        })),
-      );
     const chipLabel = (await chip.textContent()).trim();
     await chip.click();
     await page.waitForFunction(
@@ -140,16 +128,14 @@ try {
           text: tier.textContent.replace(/\s+/g, " ").trim(),
         })),
       );
-    assert.equal(championsAfter.length, championsBefore.length);
-    for (const [index, before] of championsBefore.entries()) {
-      const expected =
-        before.champion && visibleModels.has(before.champion)
-          ? before.champion
-          : null;
-      assert.equal(championsAfter[index].champion, expected);
-      if (before.champion && expected === null) {
-        hiddenChampionSeen = true;
-        assert.match(championsAfter[index].text, /原档冠军未通过当前筛选/);
+    assert.equal(championsAfter.length, 4);
+    for (const champion of championsAfter) {
+      assert.ok(
+        champion.champion === null || visibleModels.has(champion.champion),
+        `筛选后的档冠军必须在当前可见模型中：${champion.champion}`,
+      );
+      if (champion.champion === null) {
+        assert.match(champion.text, /该档暂无具备综合分与综合成本的候选/);
       }
     }
     // 名次徽章保持全榜口径：筛后首行徽章号 ≤ 全部行数（可跳号，不恒为 1）
@@ -175,7 +161,6 @@ try {
       rowsAll,
     );
   }
-  assert.ok(hiddenChampionSeen, "夹具应覆盖原冠军被筛走后显示空档的情形");
   assert.equal(await valueCard.locator(".leader-row").count(), rowsAll);
   await page.goto(base + "/#stability?");
   await page
