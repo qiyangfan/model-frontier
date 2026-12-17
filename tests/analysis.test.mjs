@@ -723,8 +723,8 @@ test("costDollarAnchor: 可用成本来源中位数的几何平均；不足 2 �
   assert.equal(costDollarAnchor(undefined), null);
 });
 
-test("valueTiers: 分价档分组与档冠军——默认档界 [10,100,300]，冠军=档内综合分最高，精确并列名称兜底", () => {
-  assert.deepEqual(VALUE_TIER_BOUNDS, [10, 100, 300]);
+test("valueTiers: 预算上限累计分组与推荐——默认上限 [20,100,300]，综合分并列先选低成本再按名称兜底", () => {
+  assert.deepEqual(VALUE_TIER_BOUNDS, [20, 100, 300]);
   const available = ["vals", "livebench", "arena", "aa", "modeldial"];
   const rows = [
     {
@@ -736,38 +736,69 @@ test("valueTiers: 分价档分组与档冠军——默认档界 [10,100,300]，�
       available,
     },
     { id: "cheapLow", name: "cheapLow", composite: 900, cost: 9, available },
-    // 档界语义：cost=10 归第二档（≥下界）、cost=100 归第三档
-    { id: "edgeLow", name: "edgeLow", composite: 950, cost: 10, available },
+    // 预算语义：cost=20 纳入 ≤0.2× 与更高预算；cost=100 纳入 ≤1× 及以上预算
+    { id: "edgeLow", name: "edgeLow", composite: 950, cost: 20, available },
     { id: "midTop", name: "midTop", composite: 1100, cost: 50, available },
     { id: "edgeMid", name: "edgeMid", composite: 960, cost: 100, available },
     { id: "highTop", name: "highTop", composite: 1200, cost: 150, available },
     { id: "edgeHigh", name: "edgeHigh", composite: 970, cost: 300, available },
-    // ≥300 档双并列 → 名称升序兜底（与主榜 rankBy 兜底规则一致）
-    { id: "flagZeta", name: "zeta", composite: 1300, cost: 400, available },
-    { id: "flagAlpha", name: "alpha", composite: 1300, cost: 450, available },
+    // 全池预算档三模型同分：先选最低成本；同成本时按名称升序兜底
+    { id: "globalZeta", name: "zeta", composite: 1300, cost: 400, available },
+    { id: "globalAlpha", name: "alpha", composite: 1300, cost: 400, available },
+    {
+      id: "globalExpensive",
+      name: "aaa-expensive",
+      composite: 1300,
+      cost: 450,
+      available,
+    },
   ];
   const v = valueTiers(rows);
-  // 档名由档界派生（倍号只在末尾），配置单源
+  // 档名由预算上限派生，含不限预算档
   assert.deepEqual(
     v.tiers.map((t) => t.label),
-    ["<0.1×", "0.1–1×", "1–3×", "≥3×"],
+    ["≤0.2×", "≤1×", "≤3×", "不限预算"],
   );
   assert.deepEqual(
     v.tiers.map((t) => t.count),
-    [2, 2, 2, 3],
+    [3, 5, 7, 10],
   );
   assert.deepEqual(
     v.tiers.map((t) => t.champion?.id),
-    ["cheapTop", "midTop", "highTop", "flagAlpha"],
+    ["cheapTop", "midTop", "highTop", "globalAlpha"],
   );
   // 冠军即入池行（同一对象）：覆盖榜数与开源标记透传，供卡片行内标注与快筛
   assert.equal(v.tiers[0].champion.covered, 5);
   assert.equal(v.tiers[0].champion.openWeights, true);
-  assert.equal(v.rows.length, 9);
+  assert.equal(v.rows.length, 10);
   assert.equal(v.excludedCount, 0);
+  const paretoIds = new Set(pareto(rows).map((row) => row.id));
+  for (const { champion } of v.tiers) {
+    assert.ok(
+      paretoIds.has(champion.id),
+      `${champion.name} must be on the Pareto frontier`,
+    );
+  }
 });
 
-test("valueTiers: 空档如实返回 champion=null；档界为配置，档名自动派生", () => {
+test("valueTiers: 预算上限累计比较，低价高分模型会保留为更高预算的推荐", () => {
+  const tiers = valueTiers([
+    { id: "deepseek", name: "DeepSeek", composite: 1040, cost: 16 },
+    { id: "amazon", name: "Amazon", composite: 1020, cost: 68 },
+    { id: "kimi", name: "Kimi", composite: 1052, cost: 110 },
+    { id: "premium", name: "Premium", composite: 1100, cost: 350 },
+  ]).tiers;
+  assert.deepEqual(
+    tiers.map((tier) => tier.champion?.id),
+    ["deepseek", "deepseek", "kimi", "premium"],
+  );
+  assert.deepEqual(
+    tiers.map((tier) => tier.count),
+    [1, 2, 3, 4],
+  );
+});
+
+test("valueTiers: 空档如实返回 champion=null；预算上限为配置，标签自动派生", () => {
   const rows = [
     { id: "a", name: "a", composite: 1000, cost: 20, available: ["vals"] },
     { id: "b", name: "b", composite: 1100, cost: 400, available: ["vals"] },
@@ -775,11 +806,12 @@ test("valueTiers: 空档如实返回 champion=null；档界为配置，档名自
   const v = valueTiers(rows, { bounds: [5, 10] });
   assert.deepEqual(
     v.tiers.map((t) => t.label),
-    ["<0.05×", "0.05–0.1×", "≥0.1×"],
+    ["≤0.05×", "≤0.1×", "不限预算"],
   );
   assert.equal(v.tiers[0].champion, null);
   assert.equal(v.tiers[0].count, 0);
   assert.equal(v.tiers[1].champion, null);
+  assert.equal(v.tiers[2].count, 2);
   assert.equal(v.tiers[2].champion.id, "b");
 });
 

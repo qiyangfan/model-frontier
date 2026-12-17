@@ -126,16 +126,41 @@ try {
               ?.textContent.replace(/\s+/g, " ")
               .trim() ?? null,
           text: tier.textContent.replace(/\s+/g, " ").trim(),
+          candidates: Number(tier.textContent.match(/(\d+) 个候选/)?.[1] ?? 0),
+          score: Number(tier.querySelector(".leader-score b")?.textContent),
         })),
       );
     assert.equal(championsAfter.length, 4);
+    assert.deepEqual(await valueCard.locator(".tier-badge").allTextContents(), [
+      "≤0.2×",
+      "≤1×",
+      "≤3×",
+      "不限预算",
+    ]);
+    assert.ok(
+      championsAfter.every(
+        (champion, index) =>
+          index === 0 ||
+          champion.candidates >= championsAfter[index - 1].candidates,
+      ),
+      "预算越高，候选数不能减少",
+    );
+    assert.ok(
+      championsAfter
+        .map((champion) => champion.score)
+        .filter(Number.isFinite)
+        .every(
+          (score, index, scores) => index === 0 || score >= scores[index - 1],
+        ),
+      "预算提高时，推荐综合分不能下降",
+    );
     for (const champion of championsAfter) {
       assert.ok(
         champion.champion === null || visibleModels.has(champion.champion),
         `筛选后的档冠军必须在当前可见模型中：${champion.champion}`,
       );
       if (champion.champion === null) {
-        assert.match(champion.text, /该档暂无具备综合分与综合成本的候选/);
+        assert.match(champion.text, /该预算内暂无具备综合分与综合成本的候选/);
       }
     }
     // 名次徽章保持全榜口径：筛后首行徽章号 ≤ 全部行数（可跳号，不恒为 1）

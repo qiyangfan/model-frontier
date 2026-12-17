@@ -241,12 +241,12 @@ export function Overview({
   );
   const open = rankedModels(ranked.filter((r) => r.openWeights === true));
   const coverage = useMemo(() => coverageSummary(models), [models]);
-  // 分价档冠军（ADR-0035）：按价格档位给答案，每档列出该价位内综合分最高的模型。
+  // 分价档冠军（ADR-0035）：按预算上限给答案，每档列出该预算内综合分最高的模型。
   // 原单答案决策层（调整分排序 + 认证 + 首选加冕）经实证结构性失效，整体移除——
   // 线性调整分的首选只能是成本-质量两极端之一，答案随 λ 摇摆且认证几乎永不可过。
   const verdict = useMemo(() => valueTiers(analysis.rows), [analysis.rows]);
   // 档界美元换算锚（ADR-0035 决策 7）：当前成本口径可用来源中位数的几何平均，
-  // 只用于把 0.1× / 1× / 3× 折成美元直觉，不参与分组与计分；有效来源不足时隐藏。
+  // 只用于把 0.2× / 1× / 3× 折成美元直觉，不参与分组与计分；有效来源不足时隐藏。
   const dollarAnchor = costDollarAnchor(analysis.costProfile);
   // 编程优先视图（ADR-0022 经修订）：LiveBench 编程/长程代理/数据分析三轴均分百分位。
   // 视图切换不持久化——纯显示状态，与成本口径（跨会话语义）不同层级。
@@ -271,21 +271,8 @@ export function Overview({
   // 各档冠军按当前快筛后的候选重新计算；榜单名次仍保持全榜口径。
   const championTiers = useMemo(() => {
     const candidates = ranking.ranked.filter(valueFilterPredicate(valueFilter));
-    return verdict.tiers.map((tier, index, tiers) => {
-      const high = tiers[index + 1]?.low ?? Infinity;
-      const members = candidates.filter(
-        (r) => r.cost >= tier.low && r.cost < high,
-      );
-      return {
-        ...tier,
-        count: members.length,
-        champion:
-          [...members].sort(
-            (a, b) => b.composite - a.composite || a.name.localeCompare(b.name),
-          )[0] ?? null,
-      };
-    });
-  }, [verdict.tiers, ranking.ranked, valueFilter]);
+    return valueTiers(candidates, { bounds: verdict.bounds }).tiers;
+  }, [verdict.bounds, ranking.ranked, valueFilter]);
   const valueChips = useMemo(
     () => [
       {
@@ -446,7 +433,7 @@ export function Overview({
               故仅综合口径出结论，其余口径如实说明。 */}
           {costSource !== "composite" ? (
             <Empty
-              description={`分价档按综合相对成本指数（100=池中位）计算，「${COSTS[costSource]}」单站成本口径不适用。`}
+              description={`预算上限推荐按综合相对成本指数（100=池中位）计算，「${COSTS[costSource]}」单站成本口径不适用。`}
             />
           ) : verdict.rows.length > 0 ? (
             <>
@@ -457,9 +444,9 @@ export function Overview({
                 </p>
               ) : (
                 <p className="m-0 mb-[10px] text-[12px] leading-[1.9] text-[#627987] max-760:text-[11px]">
-                  按价格档位给答案：档界取池中位价的{" "}
+                  按预算上限给答案：以池中位价的{" "}
                   {verdict.bounds.map((b) => `${b / 100}×`).join(" / ")}
-                  ，每档列出该价位内综合分最高的模型；下方完整榜单按综合分排列、不做成本折算，成本倍数并排自行对照。实测不全的模型不额外扣分，覆盖见行内标注。
+                  为上限，每档列出该预算内综合分最高的模型，末档不限预算；下方完整榜单按综合分排列、不做成本折算，成本倍数并排自行对照。实测不全的模型不额外扣分，覆盖见行内标注。
                 </p>
               )}
               {dollarAnchor != null ? (
@@ -487,12 +474,12 @@ export function Overview({
                 hint="筛选只改变显示，名次保持全榜口径"
                 emptyNote="当前在榜模型中没有该类"
               />
-              {/* 冠军区（ADR-0035）：每档一个「该价位内综合分最高」；档徽不是名次徽章，
+              {/* 冠军区（ADR-0035）：每档给出该预算上限内「综合分最高」的模型；档徽不是名次徽章，
                   不用 .rank-badge 类（E2E「首行名次徽章=1」断言读的是下方完整榜单）。 */}
               {valueView === "composite" ? (
                 <div className="mb-[8px]">
                   {championTiers.map((t) => (
-                    <div className="tier-champion-row" key={t.low}>
+                    <div className="tier-champion-row" key={t.label}>
                       <span className="tier-badge">{t.label}</span>
                       {t.champion ? (
                         <>
@@ -510,7 +497,7 @@ export function Overview({
                         </>
                       ) : (
                         <small className="text-[12px] leading-[1.9] text-[#627987] max-760:text-[11px]">
-                          该档暂无具备综合分与综合成本的候选
+                          该预算内暂无具备综合分与综合成本的候选
                         </small>
                       )}
                     </div>
@@ -551,7 +538,7 @@ export function Overview({
               ) : null}
             </>
           ) : (
-            <Empty description="无模型同时具备综合分与综合成本，未产生分价档结论" />
+            <Empty description="无模型同时具备综合分与综合成本，未产生预算推荐" />
           )}
         </section>
       </div>

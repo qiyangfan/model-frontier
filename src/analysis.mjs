@@ -753,27 +753,25 @@ export function sourceAudit(models, modelId, source) {
 // 约 0.25 个离散度）。λ 无论取什么值，答案都在两极之间摇摆；认证（[0,1] 全区间
 // argmax 唯一）因两端交点必然落在区间中间而几乎永不可过——卡片永久输出
 // 「未认证 + 两极区间表」。λ 校准史（市场斜率两次实测、离散度计价）保留在 ADR 文档，
-// 代码不再承载。改为按价格档位给答案：档界只做分组、不做质量×价格折算，没有需要
-// 长期伺候的经验常数；每档给一个「该价位内综合分最高」，中间模型有名字，答案永不摇摆。
-// 档界定义在综合相对成本指数上（100 = 池中位价，ADR-0003 口径），默认 10/100/300
-// （即中位价的 0.1× / 1× / 3×）；模块级配置常量，新增/调整档位沿同一路径工作，
-// 不产生散落分支。档界只影响分组呈现，不影响任何分数、名次、前沿与导出。
-export const VALUE_TIER_BOUNDS = [10, 100, 300];
+// 代码不再承载。改为按预算上限给答案：只约束候选，不折算质量×价格；每档选不超过该上限的模型中综合分最高者。
+// 档界定义在综合相对成本指数上（100 = 池中位价，ADR-0003 口径），默认 20/100/300
+// （即中位价的 0.2× / 1× / 3×）；模块级配置常量，新增/调整档位沿同一路径工作，
+// 不产生散落分支。预算上限只影响推荐候选与展示，不影响任何分数、主榜名次、前沿与导出。
+export const VALUE_TIER_BOUNDS = [20, 100, 300];
 
-// 档名由档界派生（<0.1× / 0.1–1× / 1–3× / ≥3×），配置单源：改档界档名自动跟随。
-function tierLabel(low, high) {
+// 档名由预算上限派生（≤0.2× / ≤1× / ≤3× / 不限预算），配置单源：改档界档名自动跟随。
+function tierLabel(high) {
   const multiple = (v) => `${v / 100}×`;
-  if (high === Infinity) return `≥${multiple(low)}`;
-  if (low === 0) return `<${multiple(high)}`;
-  return `${low / 100}–${multiple(high)}`;
+  if (high === Infinity) return "不限预算";
+  return `≤${multiple(high)}`;
 }
 
 // 分价档冠军。准入与天梯一致（ADR-0023）：有综合分（≥2 榜的拟合产物）+ 综合成本，
 // 缺榜不除名；缺综合分/成本的行不入榜、不占名次，仅返回数量供卡片尾部披露
 // （ADR-0020 语义，长尾逐个列出无信息量也不构成排名主张）。
-// 每档冠军 = 档内综合分最高，精确并列按名称升序兜底（与主榜 rankBy 兜底规则一致）；
-// 空档返回 champion=null，由卡片如实披露、不伪造冠军。rows（入池行）按综合分降序、
-// 名称升序续排完整榜单，渲染次序确定（不随输入顺序漂移）。
+// 每档冠军 = 预算上限内综合分最高；综合分并列时优先选成本更低者，再按名称升序兜底，
+// 因每档候选包含当前集合中所有更便宜模型，冠军不会被集合内更便宜且分数不低的模型支配。
+// 空档返回 champion=null，由卡片如实披露；完整榜单仍按综合分降序、名称升序续排。
 export function valueTiers(rows, { bounds = VALUE_TIER_BOUNDS } = {}) {
   const eligible = rows.filter(
     (r) =>
@@ -788,24 +786,23 @@ export function valueTiers(rows, { bounds = VALUE_TIER_BOUNDS } = {}) {
     composite: r.composite,
     cost: r.cost,
     // 覆盖榜数：行内 N/6 标注（available = 有效榜清单，与主榜口径同源）
-    covered: r.available?.length ?? 0,
+    covered: r.covered ?? r.available?.length ?? 0,
     complete: r.complete === true,
   }));
-  const limits = [0, ...bounds, Infinity];
   const tiers = [];
-  for (let i = 0; i < limits.length - 1; i++) {
-    const [low, high] = [limits[i], limits[i + 1]];
-    const members = out.filter(
-      (r) => r.cost >= low && (high === Infinity || r.cost < high),
-    );
+  for (const high of [...bounds, Infinity]) {
+    // 各档是累计预算上限：更便宜的模型仍参与更高预算档的比较。
+    const members = out.filter((r) => high === Infinity || r.cost <= high);
     const champion = members.length
       ? [...members].sort(
-          (a, b) => b.composite - a.composite || a.name.localeCompare(b.name),
+          (a, b) =>
+            b.composite - a.composite ||
+            a.cost - b.cost ||
+            a.name.localeCompare(b.name),
         )[0]
       : null;
     tiers.push({
-      label: tierLabel(low, high),
-      low,
+      label: tierLabel(high),
       count: members.length,
       champion,
     });
@@ -819,7 +816,7 @@ export function valueTiers(rows, { bounds = VALUE_TIER_BOUNDS } = {}) {
 }
 
 // ADR-0035 决策 7：档界美元换算锚取当前 profile 中有效成本来源中位数的几何平均，
-// 只用于把当前口径的 0.1× / 1× / 3× 折成美元直觉，不参与分组与计分；
+// 只用于把当前口径的 0.2× / 1× / 3× 折成美元直觉，不参与分组与计分；
 // 有效来源不足 2 时返回 null，卡片隐藏换算行。
 export function costDollarAnchor(profile) {
   const medians = Object.values(profile?.medians ?? {}).filter(
