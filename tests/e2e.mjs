@@ -472,6 +472,7 @@ try {
     })
     .waitFor();
   await page.locator(".chart-stage").waitFor();
+  await page.getByText(/横轴 = 现有综合成本倍数/).waitFor();
   await page.getByRole("heading", { name: /^Go 目录型号/ }).waitFor();
   await page.getByText("月额度为 0，未入图", { exact: true }).waitFor();
   const goCsvPromise = page.waitForEvent("download");
@@ -480,9 +481,10 @@ try {
   assert.equal(goDownload.suggestedFilename(), "opencode-go-pareto.csv");
   const goCsv = await readFile(await goDownload.path(), "utf8");
   assert.ok(goCsv.includes("OpenCode Go 型号 ID"));
+  assert.ok(goCsv.includes("Go 计算用综合成本倍数"));
   assert.ok(
     goCsv.includes(
-      "OpenCode Go 每月 $10；等效成本 = 月费 / 单模型月 API 标价额度",
+      "OpenCode Go 每月 $10；等效成本 = 综合成本倍数 × 月费 / 单模型月 API 标价额度",
     ),
   );
   await page.getByRole("tab", { name: "前沿探索", exact: true }).click();

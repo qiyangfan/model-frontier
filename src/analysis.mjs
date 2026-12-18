@@ -428,11 +428,14 @@ export function analyze(
     const costRecord = m.representatives[costSource];
     const goQuota = costRecord?.monthlyUsageGo;
     const combined = combinedCost(m, profile, costMinSources);
+    const goBaseCost = Number.isFinite(combined.value)
+      ? combined.value / 100
+      : null;
     const cost =
       costSource === "composite"
         ? combined.value
         : costSource === "opencodego"
-          ? openCodeGoEquivalentCost(goQuota)
+          ? openCodeGoEquivalentCost(goBaseCost, goQuota)
           : costRecord?.costTask;
     const reason = !covered
       ? `需要 ${required} 个有效榜单，目前 ${available.length} 个`
@@ -448,7 +451,11 @@ export function analyze(
                 : costSource === "opencodego"
                   ? goQuota === 0
                     ? "OpenCode Go 月额度为 0，无法计算等效成本"
-                    : "OpenCode Go 未提供正数有限月额度，无法计算等效成本"
+                    : !Number.isFinite(goQuota) || goQuota < 0
+                      ? "OpenCode Go 未提供正数有限月额度，无法计算等效成本"
+                      : !Number.isFinite(goBaseCost)
+                        ? `综合成本至少需要 ${costMinSources} 个来源的有效成本`
+                        : "OpenCode Go 等效成本无法计算"
                   : "所选来源未披露任务成本"
               : cost <= 0
                 ? "成本为 0 或低于源站精度，未放入对数图"
@@ -461,21 +468,17 @@ export function analyze(
       rankEligible,
       auxiliary,
       record,
-      costCoverage:
-        costSource === "opencodego"
-          ? openCodeGoEquivalentCost(goQuota) === null
-            ? 0
-            : 1
-          : combined.coverage,
+      costCoverage: combined.coverage,
       percentiles,
       available,
       complete: available.length === sources.length,
       cost: Number.isFinite(cost) ? cost : null,
+      goBaseCost: costSource === "opencodego" ? goBaseCost : null,
       costUnit:
         costSource === "composite"
           ? "相对成本指数"
           : costSource === "opencodego"
-            ? "Go 月费 / API 标价额度（倍）"
+            ? "综合成本倍数 × Go 月费 / API 标价额度（倍）"
             : "USD / task",
       costComponents: combined.components,
       plottable: !reason,
@@ -619,6 +622,7 @@ export function csvExport(rows, meta = {}) {
       ? [
           "OpenCode Go 型号 ID",
           "Go 计划月费（USD）",
+          "Go 计算用综合成本倍数",
           "Go 单模型月额度（USD API 标价）",
         ]
       : []),
@@ -671,6 +675,8 @@ export function csvExport(rows, meta = {}) {
     if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
     return '"' + s.replaceAll('"', '""') + '"';
   };
+  const goCsvNumber = (value) =>
+    Number.isFinite(value) ? Number(value.toPrecision(12)) : value;
   return (
     "\ufeff" +
     [
@@ -690,12 +696,17 @@ export function csvExport(rows, meta = {}) {
         r.copelandRank,
         rankDelta(r),
         r.costCoverage,
-        r.costUnit === "相对成本指数" && r.cost != null ? r.cost / 100 : r.cost,
+        meta.costSource === "opencodego"
+          ? goCsvNumber(r.cost)
+          : r.costUnit === "相对成本指数" && r.cost != null
+            ? r.cost / 100
+            : r.cost,
         r.costUnit === "相对成本指数" ? "基准倍数" : r.costUnit,
         ...(meta.costSource === "opencodego"
           ? [
               r.representatives.opencodego?.apiModelId,
               OPENCODE_GO_MONTHLY_PRICE_USD,
+              goCsvNumber(r.goBaseCost),
               r.representatives.opencodego?.monthlyUsageGo,
             ]
           : []),
@@ -711,7 +722,7 @@ export function csvExport(rows, meta = {}) {
         dataTime,
         scope,
         meta.costSource === "opencodego"
-          ? `OpenCode Go 每月 $${OPENCODE_GO_MONTHLY_PRICE_USD}；等效成本 = 月费 / 单模型月 API 标价额度；数据时间 ${dataTime}`
+          ? `OpenCode Go 每月 $${OPENCODE_GO_MONTHLY_PRICE_USD}；等效成本 = 综合成本倍数 × 月费 / 单模型月 API 标价额度；数据时间 ${dataTime}`
           : `${SCORE_SOURCES.length} 榜各一票、票权按同榜分差折算（分差除以该榜离散度后经固定曲线折算，2 个离散度给半票）、对局结果为胜份的 Bradley-Terry MAP（Gamma(2,1) 先验；离散度 ${scalesNote}；胜/平/负按净票权方向裁决计数；PK主积分为 Elo 尺度，主榜至少 ${minOpponents} 个有效对手，位次均值仅同分排序）`,
         r.record?.wins,
         r.record?.draws,

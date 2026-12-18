@@ -8,7 +8,7 @@ export const COSTS = {
   aa: "AA 每次任务成本",
   vals: "Vals 每次测试成本",
   livebench: "LiveBench 每次任务成本",
-  opencodego: "OpenCode Go 等效成本（$10 月费 / 单模型月额度）",
+  opencodego: "OpenCode Go 等效成本（综合成本倍数 × $10 月费 / 单模型月额度）",
 };
 export const MODELDIAL_COST_LABEL = "整轮后端评测估算费用（美元）";
 export const money = (v) => moneyIn(v, "USD");

@@ -3,7 +3,6 @@ import {
   SCORE_SOURCES,
   SINGLE_COST_SOURCES,
   OPENCODE_GO_MONTHLY_PRICE_USD,
-  openCodeGoEquivalentCost,
 } from "../shared/sources.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -449,8 +448,12 @@ function App() {
     [evaluationModels, costSource, activeCostSources],
   );
   const goAnalysis = useMemo(
-    () => analyze(evaluationModels, { costSource: "opencodego" }),
-    [evaluationModels],
+    () =>
+      analyze(evaluationModels, {
+        costSource: "opencodego",
+        costSources: activeCostSources,
+      }),
+    [evaluationModels, activeCostSources],
   );
   const goCnFrontierIds = useMemo(
     () =>
@@ -489,8 +492,7 @@ function App() {
       goCatalogRows.map((entry) => {
         const model = entry.qualityModel;
         const quota = entry.monthlyUsageGo;
-        const cost = openCodeGoEquivalentCost(quota);
-        const validQuota = cost !== null;
+        const validQuota = Number.isFinite(quota) && quota > 0;
         return {
           ...(model ?? {}),
           id: model?.id ?? entry.apiModelId,
@@ -501,9 +503,10 @@ function App() {
             ...(model?.representatives ?? {}),
             opencodego: entry,
           },
-          cost,
-          costCoverage: validQuota ? 1 : 0,
-          costUnit: "Go 月费 / API 标价额度（倍）",
+          cost: model?.cost ?? null,
+          costCoverage: model?.costCoverage ?? 0,
+          goBaseCost: model?.goBaseCost ?? null,
+          costUnit: "综合成本倍数 × Go 月费 / API 标价额度（倍）",
           frontier: model?.frontier === true,
           openFrontier: model?.openFrontier === true,
           reason: !entry.matchedModelId
@@ -514,7 +517,10 @@ function App() {
                 : Number.isFinite(quota)
                   ? "OpenCode Go 月额度不是正数，无法计算等效成本"
                   : "OpenCode Go 未提供正数有限月额度，无法计算等效成本"
-              : (model?.reason ?? ""),
+              : (model?.reason ??
+                (Number.isFinite(model?.cost)
+                  ? ""
+                  : "综合成本不足，无法计算 Go 等效成本")),
         };
       }),
     [goCatalogRows],
@@ -1090,7 +1096,7 @@ function App() {
                         lastRefresh:
                           data?.openCodeGo?.fetchedAt ?? data?.lastRefresh,
                         openCodeGoFetchedAt: data?.openCodeGo?.fetchedAt,
-                        scope: `${SCORE_SOURCES.length} 榜 Bradley-Terry 主积分 · OpenCode Go $${OPENCODE_GO_MONTHLY_PRICE_USD}/月；等效成本 = 月费 / 单模型月 API 标价额度${excludeStale ? " · 排除过期 / 失败的评分来源" : ""}`,
+                        scope: `${SCORE_SOURCES.length} 榜 Bradley-Terry 主积分 · OpenCode Go $${OPENCODE_GO_MONTHLY_PRICE_USD}/月；等效成本 = 综合成本倍数 × 月费 / 单模型月 API 标价额度${excludeStale ? " · 排除过期 / 失败的评分来源" : ""}`,
                       }
                     : exportMeta,
                 ),
@@ -1823,8 +1829,9 @@ function App() {
               </table>
               {tab === "go" ? (
                 <p className="text-[11px] leading-[1.9] text-[#81949d] [overflow-wrap:anywhere]">
-                  Go 等效成本 = $10 月费 ÷ 单模型月 API
-                  标价额度；这是订阅额度折算，不能解释成真实任务账单。源站没有提供有限额度的型号不参与该帕累托计算。
+                  Go 等效成本 = 现有综合成本倍数 × ($10 月费 ÷ 单模型月 API
+                  标价额度)；例如 0.16 倍综合成本、$100 月额度对应 0.016
+                  倍。它是订阅额度折算，不能解释成真实任务账单。源站没有提供有限额度的型号不参与该帕累托计算。
                 </p>
               ) : (
                 <p className="text-[11px] leading-[1.9] text-[#81949d] [overflow-wrap:anywhere]">

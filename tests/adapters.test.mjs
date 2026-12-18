@@ -1199,6 +1199,15 @@ test("OpenCode Go parses only chat models and preserves missing monthly quota", 
     () => parseOpenCodeGo({ object: "list", data: payload.data.slice(0, 4) }),
     /不足 5 个/,
   );
+  const missingMonthlyUsage = structuredClone(payload);
+  delete missingMonthlyUsage.data[2].go.monthly_usage;
+  assert.throws(
+    () => parseOpenCodeGo(missingMonthlyUsage),
+    /缺少 monthly_usage/,
+  );
+  const missingGoQuota = structuredClone(payload);
+  missingGoQuota.data[2].go.monthly_usage = {};
+  assert.throws(() => parseOpenCodeGo(missingGoQuota), /缺少 Go 额度字段/);
   const invalidQuota = structuredClone(payload);
   invalidQuota.data[2].go.monthly_usage.go = -1;
   assert.throws(() => parseOpenCodeGo(invalidQuota), /非负数/);

@@ -1,10 +1,7 @@
 import { Alert, Empty, Table, Tag } from "antd";
 import Chart from "./Chart.jsx";
 import { costFormat, formatTime, money } from "./presentation.mjs";
-import {
-  OPENCODE_GO_MONTHLY_PRICE_USD,
-  openCodeGoEquivalentCost,
-} from "../shared/sources.mjs";
+import { OPENCODE_GO_MONTHLY_PRICE_USD } from "../shared/sources.mjs";
 
 const columns = [
   {
@@ -24,12 +21,20 @@ const columns = [
       Number.isFinite(value) ? money(value) : "未提供有限额度",
   },
   {
-    title: "等效成本",
-    dataIndex: "monthlyUsageGo",
-    render: (value) => {
-      const cost = openCodeGoEquivalentCost(value);
-      return cost === null ? "无法计算" : costFormat(cost, "opencodego");
-    },
+    title: "现有综合成本倍数",
+    dataIndex: "qualityModel",
+    render: (model) =>
+      Number.isFinite(model?.goBaseCost)
+        ? costFormat(model.goBaseCost * 100, "composite")
+        : "无法计算",
+  },
+  {
+    title: "Go 等效成本",
+    dataIndex: "qualityModel",
+    render: (model) =>
+      Number.isFinite(model?.cost)
+        ? costFormat(model.cost, "opencodego")
+        : "无法计算",
   },
   {
     title: "本站质量分",
@@ -90,10 +95,11 @@ export default function GoPareto({
           Go 额度等效成本 / 六榜质量前沿
         </h2>
         <p className="mb-[16px] text-[11px] leading-[1.9] text-[#718592]">
-          横轴 = $10 月费 ÷ 该模型的单模型月 API 标价额度；数值越低，代表每 $1
-          API
-          标价用量对应的订阅成本越低。纵轴沿用本站六榜融合质量分，不改变原有评分和综合成本。OpenCode
-          官方目录每次刷新更新；没有有限额度或没有本站质量分的型号不进入帕累托图。
+          横轴 = 现有综合成本倍数 ×（$10 月费 ÷ 单模型月 API
+          标价额度）。例如综合成本为 0.16 倍、月额度为 $100 时，Go 等效成本为
+          0.016
+          倍。纵轴沿用本站六榜融合质量分，不改变原有评分和综合成本。OpenCode
+          官方目录每次刷新更新；没有有限额度、可用综合成本或本站质量分的型号不进入帕累托图。
         </p>
         <div className="grid grid-cols-[repeat(3,minmax(0,1fr))] gap-[12px] max-760:grid-cols-1">
           <div className="rounded-[9px] bg-[#f7faf9] p-[13px]">
@@ -160,7 +166,7 @@ export default function GoPareto({
           />
         ) : (
           <div className="flex h-[448px] items-center justify-center">
-            <Empty description="当前没有同时具备本站质量分和有限 Go 月额度的可绘制模型。" />
+            <Empty description="当前没有同时具备本站质量分、可计算综合成本和有限 Go 月额度的可绘制模型。" />
           </div>
         )}
       </section>
@@ -188,7 +194,7 @@ export default function GoPareto({
             pageSizeOptions: [15, 30, 60],
             showTotal: (count) => `${count} 个 Go 型号`,
           }}
-          scroll={{ x: 980 }}
+          scroll={{ x: 1120 }}
           size="middle"
         />
       </section>

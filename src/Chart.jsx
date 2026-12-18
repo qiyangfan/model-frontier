@@ -473,10 +473,10 @@ export default function Chart({
             ).join("");
             const goAllowance = r.representatives.opencodego;
             const goDetails = isGoCost
-              ? `<div class="mx-[18px] border-t border-t-[#edf1f4] py-[10px] text-[10px] leading-[1.8] text-[#8295a2]">Go 计划月费 $${OPENCODE_GO_MONTHLY_PRICE_USD} · 单模型月额度 ${Number.isFinite(goAllowance?.monthlyUsageGo) ? money(goAllowance.monthlyUsageGo) : "未提供有限额度"} API 标价用量 · 型号 ID ${esc(goAllowance?.apiModelId)}</div>`
+              ? `<div class="mx-[18px] border-t border-t-[#edf1f4] py-[10px] text-[10px] leading-[1.8] text-[#8295a2]">Go 等效成本：综合成本 ${Number.isFinite(r.goBaseCost) ? costFormat(r.goBaseCost * 100, "composite") : "无法计算"} ×（$${OPENCODE_GO_MONTHLY_PRICE_USD} / ${money(goAllowance?.monthlyUsageGo)} API 标价额度）= ${costFormat(r.cost, "opencodego")} · 型号 ID ${esc(goAllowance?.apiModelId)}</div>`
               : "";
             const costCoverageLabel = isGoCost
-              ? `Go 月额度 ${Number.isFinite(goAllowance?.monthlyUsageGo) ? money(goAllowance.monthlyUsageGo) : "未提供有限额度"}`
+              ? `综合成本来源 ${r.costCoverage} 个 · Go 月额度 ${Number.isFinite(goAllowance?.monthlyUsageGo) ? money(goAllowance.monthlyUsageGo) : "未提供有限额度"}`
               : `成本 ${r.costCoverage}/${COST_SOURCES.length} 来源`;
             const frontierLabel = frontierShown(r)
               ? "当前曲线前沿"
@@ -499,7 +499,7 @@ export default function Chart({
           name: isRelative
             ? "相对成本（基准 1 倍）"
             : isGoCost
-              ? "Go 月费 / API 标价额度（倍）"
+              ? "Go 等效成本（倍）"
               : "每次任务成本（USD）",
           nameLocation: "middle",
           nameGap: 29,

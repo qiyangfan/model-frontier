@@ -77,28 +77,31 @@ test("cost origin changes frontier without changing scores", () => {
 test("OpenCode Go monthly allowance changes only cost and exports its formula", () => {
   const models = [
     model("a", {
-      aa: { score: 10 },
-      vals: { score: 10 },
+      aa: { score: 10, costTask: 16 },
+      vals: { score: 10, costTask: 16 },
       opencodego: { apiModelId: "go/a", monthlyUsageGo: 100 },
     }),
     model("b", {
-      aa: { score: 20 },
-      vals: { score: 20 },
+      aa: { score: 20, costTask: 100 },
+      vals: { score: 20, costTask: 100 },
       opencodego: { apiModelId: "go/b", monthlyUsageGo: 50 },
     }),
     model("c", {
-      aa: { score: 30 },
-      vals: { score: 30 },
+      aa: { score: 30, costTask: 100 },
+      vals: { score: 30, costTask: 100 },
       opencodego: { apiModelId: "go/c", monthlyUsageGo: null },
     }),
     model("d", {
-      aa: { score: 40 },
-      vals: { score: 40 },
+      aa: { score: 40, costTask: 200 },
+      vals: { score: 40, costTask: 200 },
       opencodego: { apiModelId: "go/d", monthlyUsageGo: 0 },
     }),
   ];
   const ordinary = analyzeSmall(models, { costSource: "aa" });
-  const go = analyzeSmall(models, { costSource: "opencodego" });
+  const go = analyzeSmall(models, {
+    costSource: "opencodego",
+    costSources: ["aa", "vals"],
+  });
   const ordinaryScores = new Map(
     ordinary.rows.map((row) => [row.id, row.composite]),
   );
@@ -107,8 +110,11 @@ test("OpenCode Go monthly allowance changes only cost and exports its formula", 
     new Map(go.rows.map((row) => [row.id, row.composite])),
     ordinaryScores,
   );
-  assert.equal(byId.get("a").cost, 0.1);
+  assert.ok(Math.abs(byId.get("a").goBaseCost - 0.16) < 1e-12);
+  assert.ok(Math.abs(byId.get("a").cost - 0.016) < 1e-12);
   assert.equal(byId.get("b").cost, 0.2);
+  assert.equal(byId.get("a").costCoverage, 2);
+  assert.equal(byId.get("c").cost, null);
   assert.equal(byId.get("c").plottable, false);
   assert.match(byId.get("c").reason, /未提供正数有限月额度/);
   assert.equal(byId.get("d").plottable, false);
@@ -121,10 +127,36 @@ test("OpenCode Go monthly allowance changes only cost and exports its formula", 
   assert.ok(csv.includes("OpenCode Go 型号 ID"));
   assert.ok(csv.includes("go/a"));
   assert.ok(
-    csv.includes("Go 每月 $10；等效成本 = 月费 / 单模型月 API 标价额度"),
+    csv.includes(
+      "Go 每月 $10；等效成本 = 综合成本倍数 × 月费 / 单模型月 API 标价额度",
+    ),
   );
+  assert.ok(csv.includes("Go 计算用综合成本倍数"));
+  assert.ok(csv.includes('"0.16"'));
   assert.ok(csv.includes("2026-12-18T00:00:00.000Z"));
 });
+test("OpenCode Go cost requires a usable composite cost", () => {
+  const go = analyzeSmall(
+    [
+      model("a", {
+        aa: { score: 10 },
+        vals: { score: 10 },
+        opencodego: { monthlyUsageGo: 100 },
+      }),
+      model("b", {
+        aa: { score: 20 },
+        vals: { score: 20 },
+        opencodego: { monthlyUsageGo: 100 },
+      }),
+    ],
+    { costSource: "opencodego", costSources: ["aa", "vals"] },
+  );
+  assert.equal(go.rows[0].goBaseCost, null);
+  assert.equal(go.rows[0].cost, null);
+  assert.equal(go.rows[0].plottable, false);
+  assert.match(go.rows[0].reason, /综合成本至少需要 2 个来源/);
+});
+
 test("zero and missing costs never appear on logarithmic chart", () => {
   for (const cost of [0, null, undefined]) {
     const r = analyzeSmall(

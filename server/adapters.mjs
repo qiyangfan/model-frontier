@@ -965,13 +965,25 @@ export function parseOpenCodeGo(payload) {
   const rows = chatModels.map((model) => {
     if (typeof model.id !== "string" || !model.id)
       throw new Error("OpenCode Go 数据格式变化：chat 模型缺少 ID");
-    const usage = model.go?.monthly_usage;
+    const plan = model.go;
+    if (
+      !plan ||
+      typeof plan !== "object" ||
+      Array.isArray(plan) ||
+      !Object.hasOwn(plan, "monthly_usage")
+    )
+      throw new Error("OpenCode Go 数据格式变化：chat 模型缺少 monthly_usage");
+    const usage = plan.monthly_usage;
     let monthlyUsageGo = null;
-    if (usage !== null && usage !== undefined) {
+    if (usage !== null) {
       if (typeof usage !== "object" || Array.isArray(usage))
         throw new Error("OpenCode Go 数据格式变化：monthly_usage 不是对象");
+      if (!Object.hasOwn(usage, "go"))
+        throw new Error(
+          "OpenCode Go 数据格式变化：monthly_usage 缺少 Go 额度字段",
+        );
       const quota = usage.go;
-      if (quota !== null && quota !== undefined) {
+      if (quota !== null) {
         if (typeof quota !== "number" || !Number.isFinite(quota) || quota < 0)
           throw new Error("OpenCode Go 数据格式变化：Go 月额度不是非负数");
         monthlyUsageGo = quota;
