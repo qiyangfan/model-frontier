@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { SOURCE_INFO, FETCHERS, ARENA_FORMAT } from "./adapters.mjs";
-import { aggregate } from "./identity.mjs";
+import { aggregate, familyKey } from "./identity.mjs";
 import { createHistoryStore } from "./history.mjs";
 export const DATA_DIR =
   process.env.FRONTIER_DATA_DIR ??
@@ -20,12 +20,18 @@ let running = null;
 // 不透明版本而非自增计数：进程重启也会换新，旧页面不会把重启后的数据当成同一版本。
 let revision = randomUUID();
 const RETRY_BASE_MS = 15 * 60 * 1000;
-const activeSources = (sources) =>
+const cachedSources = (sources) =>
   Object.fromEntries(
     Object.entries(sources ?? {}).filter(
       ([id, snapshot]) =>
         Object.hasOwn(SOURCE_INFO, id) &&
         (id !== "arena" || snapshot?.ingestFormat === ARENA_FORMAT),
+    ),
+  );
+const activeSources = (sources) =>
+  Object.fromEntries(
+    Object.entries(cachedSources(sources)).filter(
+      ([id]) => !SOURCE_INFO[id].catalogOnly,
     ),
   );
 export const progress = {
@@ -43,7 +49,7 @@ export async function loadState() {
       state = {
         ...saved,
         lastFullRefresh: saved.lastFullRefresh ?? saved.lastRefresh ?? null,
-        sources: activeSources(saved.sources),
+        sources: cachedSources(saved.sources),
       };
       await persist();
     }
@@ -68,6 +74,46 @@ function persist() {
   return saving;
 }
 export function view() {
+  const baseModels = aggregate(activeSources(state.sources));
+  const goSource = state.sources.opencodego ?? {};
+  const goRows = goSource.rows ?? [];
+  const goByFamily = new Map();
+  for (const row of goRows) {
+    const id = familyKey(row.name);
+    const entries = goByFamily.get(id) ?? [];
+    entries.push(row);
+    goByFamily.set(id, entries);
+  }
+  const modelByFamily = new Map(baseModels.map((model) => [model.id, model]));
+  const goModels = goRows.map((row) => {
+    const familyId = familyKey(row.name);
+    const entries = goByFamily.get(familyId);
+    const matched = modelByFamily.get(familyId);
+    const uniqueMatch = matched && entries.length === 1;
+    return {
+      ...row,
+      familyId,
+      matchedModelId: uniqueMatch ? matched.id : null,
+      matchReason:
+        entries.length > 1
+          ? "同一名称对应多个 Go 型号，未自动合并"
+          : uniqueMatch
+            ? null
+            : "本站没有同名模型，暂时无法计算质量分",
+    };
+  });
+  const models = baseModels.map((model) => {
+    const entries = goByFamily.get(model.id);
+    return entries?.length === 1
+      ? {
+          ...model,
+          representatives: {
+            ...model.representatives,
+            opencodego: entries[0],
+          },
+        }
+      : model;
+  });
   return {
     schemaVersion: 1,
     revision,
@@ -83,7 +129,18 @@ export function view() {
         },
       ]),
     ),
-    models: aggregate(activeSources(state.sources)),
+    models,
+    openCodeGo: {
+      name: SOURCE_INFO.opencodego.name,
+      url: SOURCE_INFO.opencodego.url,
+      metric: SOURCE_INFO.opencodego.metric,
+      fetchedAt: goSource.fetchedAt ?? null,
+      attemptedAt: goSource.attemptedAt ?? null,
+      stale: goSource.stale === true,
+      error: goSource.error ?? null,
+      count: goRows.length,
+      models: goModels,
+    },
     settings: state.settings,
     lastRefresh: state.lastRefresh,
     history: history.summary(),
@@ -111,7 +168,17 @@ async function refreshSource(id, fetcher) {
   const attemptedAt = new Date().toISOString();
   try {
     const result = await fetcher();
-    const valid = validScores(result.rows);
+    const catalogOnly = SOURCE_INFO[id].catalogOnly === true;
+    const valid = catalogOnly
+      ? Array.isArray(result.rows)
+        ? result.rows.filter(
+            (row) =>
+              typeof row.name === "string" &&
+              typeof row.apiModelId === "string" &&
+              Object.hasOwn(row, "monthlyUsageGo"),
+          ).length
+        : 0
+      : validScores(result.rows);
     if (valid < 5)
       throw new Error("源站数据异常：有效模型不足 5 条，拒绝替换缓存");
     const before = state.sources[id]?.rows?.length ?? 0;

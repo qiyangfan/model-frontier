@@ -74,6 +74,57 @@ test("cost origin changes frontier without changing scores", () => {
   assert.equal(a.rows[0].frontier, true);
   assert.equal(v.rows[0].frontier, false);
 });
+test("OpenCode Go monthly allowance changes only cost and exports its formula", () => {
+  const models = [
+    model("a", {
+      aa: { score: 10 },
+      vals: { score: 10 },
+      opencodego: { apiModelId: "go/a", monthlyUsageGo: 100 },
+    }),
+    model("b", {
+      aa: { score: 20 },
+      vals: { score: 20 },
+      opencodego: { apiModelId: "go/b", monthlyUsageGo: 50 },
+    }),
+    model("c", {
+      aa: { score: 30 },
+      vals: { score: 30 },
+      opencodego: { apiModelId: "go/c", monthlyUsageGo: null },
+    }),
+    model("d", {
+      aa: { score: 40 },
+      vals: { score: 40 },
+      opencodego: { apiModelId: "go/d", monthlyUsageGo: 0 },
+    }),
+  ];
+  const ordinary = analyzeSmall(models, { costSource: "aa" });
+  const go = analyzeSmall(models, { costSource: "opencodego" });
+  const ordinaryScores = new Map(
+    ordinary.rows.map((row) => [row.id, row.composite]),
+  );
+  const byId = new Map(go.rows.map((row) => [row.id, row]));
+  assert.deepEqual(
+    new Map(go.rows.map((row) => [row.id, row.composite])),
+    ordinaryScores,
+  );
+  assert.equal(byId.get("a").cost, 0.1);
+  assert.equal(byId.get("b").cost, 0.2);
+  assert.equal(byId.get("c").plottable, false);
+  assert.match(byId.get("c").reason, /未提供正数有限月额度/);
+  assert.equal(byId.get("d").plottable, false);
+  assert.match(byId.get("d").reason, /月额度为 0/);
+
+  const csv = csvExport(go.rows, {
+    costSource: "opencodego",
+    openCodeGoFetchedAt: "2026-12-18T00:00:00.000Z",
+  });
+  assert.ok(csv.includes("OpenCode Go 型号 ID"));
+  assert.ok(csv.includes("go/a"));
+  assert.ok(
+    csv.includes("Go 每月 $10；等效成本 = 月费 / 单模型月 API 标价额度"),
+  );
+  assert.ok(csv.includes("2026-12-18T00:00:00.000Z"));
+});
 test("zero and missing costs never appear on logarithmic chart", () => {
   for (const cost of [0, null, undefined]) {
     const r = analyzeSmall(

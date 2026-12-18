@@ -16,6 +16,7 @@ import {
   parseLivebench,
   parseModelDial,
   parseSuperclue,
+  parseOpenCodeGo,
   superclueMonthLabel,
   fetchSuperclue,
 } from "../server/adapters.mjs";
@@ -1170,5 +1171,60 @@ test("SuperCLUE: 当月文件未上线时回退上一月，sourceDate 如实记�
     assert.ok(r.rows.length >= 12);
   } finally {
     global.fetch = realFetch;
+  }
+});
+
+test("OpenCode Go parses only chat models and preserves missing monthly quota", () => {
+  const payload = {
+    object: "list",
+    data: [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        type: "chat",
+        id: `vendor/model-${i}`,
+        name: `Model ${i}`,
+        canonical_id: `canonical-${i}`,
+        go: { monthly_usage: i === 0 ? null : { go: i === 1 ? null : 20 + i } },
+      })),
+      { type: "embedding", id: "vendor/embed", name: "Embedding" },
+    ],
+  };
+  const result = parseOpenCodeGo(payload);
+  assert.equal(result.rows.length, 5);
+  assert.equal(result.rows[0].monthlyUsageGo, null);
+  assert.equal(result.rows[1].monthlyUsageGo, null);
+  assert.equal(result.rows[2].monthlyUsageGo, 22);
+  assert.equal(result.rows[0].canonicalId, "canonical-0");
+  assert.equal(result.rows[0].url, SOURCE_INFO.opencodego.url);
+  assert.throws(
+    () => parseOpenCodeGo({ object: "list", data: payload.data.slice(0, 4) }),
+    /不足 5 个/,
+  );
+  const invalidQuota = structuredClone(payload);
+  invalidQuota.data[2].go.monthly_usage.go = -1;
+  assert.throws(() => parseOpenCodeGo(invalidQuota), /非负数/);
+});
+
+test("OpenCode Go fetcher reads the public catalog endpoint", async () => {
+  const originalFetch = globalThis.fetch;
+  const payload = {
+    object: "list",
+    data: Array.from({ length: 5 }, (_, i) => ({
+      type: "chat",
+      id: `catalog/model-${i}`,
+      name: `Catalog Model ${i}`,
+      go: { monthly_usage: { go: 100 } },
+    })),
+  };
+  let requestedUrl;
+  globalThis.fetch = async (input) => {
+    requestedUrl = String(input);
+    return new Response(JSON.stringify(payload), { status: 200 });
+  };
+  try {
+    const result = await FETCHERS.opencodego();
+    assert.equal(requestedUrl, SOURCE_INFO.opencodego.url);
+    assert.equal(result.rows.length, 5);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });

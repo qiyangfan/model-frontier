@@ -3,6 +3,8 @@ import {
   COST_SOURCES,
   COST_CURRENCY,
   SOURCE_NAMES,
+  OPENCODE_GO_MONTHLY_PRICE_USD,
+  openCodeGoEquivalentCost,
 } from "../shared/sources.mjs";
 export { COST_SOURCES } from "../shared/sources.mjs";
 // 展示名跟着评分来源清单派生：加一票只需改 shared/sources.mjs 一处。
@@ -424,9 +426,14 @@ export function analyze(
       }
     }
     const costRecord = m.representatives[costSource];
+    const goQuota = costRecord?.monthlyUsageGo;
     const combined = combinedCost(m, profile, costMinSources);
     const cost =
-      costSource === "composite" ? combined.value : costRecord?.costTask;
+      costSource === "composite"
+        ? combined.value
+        : costSource === "opencodego"
+          ? openCodeGoEquivalentCost(goQuota)
+          : costRecord?.costTask;
     const reason = !covered
       ? `需要 ${required} 个有效榜单，目前 ${available.length} 个`
       : !valid
@@ -438,7 +445,11 @@ export function analyze(
             : !Number.isFinite(cost)
               ? costSource === "composite"
                 ? `综合成本至少需要 ${costMinSources} 个来源的有效成本`
-                : "所选来源未披露任务成本"
+                : costSource === "opencodego"
+                  ? goQuota === 0
+                    ? "OpenCode Go 月额度为 0，无法计算等效成本"
+                    : "OpenCode Go 未提供正数有限月额度，无法计算等效成本"
+                  : "所选来源未披露任务成本"
               : cost <= 0
                 ? "成本为 0 或低于源站精度，未放入对数图"
                 : null;
@@ -450,12 +461,22 @@ export function analyze(
       rankEligible,
       auxiliary,
       record,
-      costCoverage: combined.coverage,
+      costCoverage:
+        costSource === "opencodego"
+          ? openCodeGoEquivalentCost(goQuota) === null
+            ? 0
+            : 1
+          : combined.coverage,
       percentiles,
       available,
       complete: available.length === sources.length,
       cost: Number.isFinite(cost) ? cost : null,
-      costUnit: costSource === "composite" ? "相对成本指数" : "USD / task",
+      costUnit:
+        costSource === "composite"
+          ? "相对成本指数"
+          : costSource === "opencodego"
+            ? "Go 月费 / API 标价额度（倍）"
+            : "USD / task",
       costComponents: combined.components,
       plottable: !reason,
       reason,
@@ -594,6 +615,13 @@ export function csvExport(rows, meta = {}) {
     "成本来源数",
     "成本值",
     "成本单位",
+    ...(meta.costSource === "opencodego"
+      ? [
+          "OpenCode Go 型号 ID",
+          "Go 计划月费（USD）",
+          "Go 单模型月额度（USD API 标价）",
+        ]
+      : []),
     "全球前沿",
     "开放权重前沿",
     "未入图原因",
@@ -614,7 +642,7 @@ export function csvExport(rows, meta = {}) {
     "榜单位次均值（仅PK同分排序）",
   ];
   const scope = typeof meta.scope === "string" ? meta.scope : "";
-  const dataTime = isoTime(meta.lastRefresh);
+  const dataTime = isoTime(meta.openCodeGoFetchedAt ?? meta.lastRefresh);
   const minOpponents = Number.isFinite(meta.minOpponents)
     ? meta.minOpponents
     : 10;
@@ -664,6 +692,13 @@ export function csvExport(rows, meta = {}) {
         r.costCoverage,
         r.costUnit === "相对成本指数" && r.cost != null ? r.cost / 100 : r.cost,
         r.costUnit === "相对成本指数" ? "基准倍数" : r.costUnit,
+        ...(meta.costSource === "opencodego"
+          ? [
+              r.representatives.opencodego?.apiModelId,
+              OPENCODE_GO_MONTHLY_PRICE_USD,
+              r.representatives.opencodego?.monthlyUsageGo,
+            ]
+          : []),
         r.frontier ? "是" : "否",
         r.openFrontier ? "是" : "否",
         r.reason,
@@ -675,7 +710,9 @@ export function csvExport(rows, meta = {}) {
         r.representatives.arena?.publishedAt,
         dataTime,
         scope,
-        `${SCORE_SOURCES.length} 榜各一票、票权按同榜分差折算（分差除以该榜离散度后经固定曲线折算，2 个离散度给半票）、对局结果为胜份的 Bradley-Terry MAP（Gamma(2,1) 先验；离散度 ${scalesNote}；胜/平/负按净票权方向裁决计数；PK主积分为 Elo 尺度，主榜至少 ${minOpponents} 个有效对手，位次均值仅同分排序）`,
+        meta.costSource === "opencodego"
+          ? `OpenCode Go 每月 $${OPENCODE_GO_MONTHLY_PRICE_USD}；等效成本 = 月费 / 单模型月 API 标价额度；数据时间 ${dataTime}`
+          : `${SCORE_SOURCES.length} 榜各一票、票权按同榜分差折算（分差除以该榜离散度后经固定曲线折算，2 个离散度给半票）、对局结果为胜份的 Bradley-Terry MAP（Gamma(2,1) 先验；离散度 ${scalesNote}；胜/平/负按净票权方向裁决计数；PK主积分为 Elo 尺度，主榜至少 ${minOpponents} 个有效对手，位次均值仅同分排序）`,
         r.record?.wins,
         r.record?.draws,
         r.record?.losses,

@@ -58,7 +58,10 @@ try {
     return saved && !("preset" in saved) && !("scoringVersion" in saved);
   });
   await page.waitForFunction(() => !location.hash.includes("score="));
-  assert.equal(await page.getByRole("tab").count(), 5);
+  assert.equal(
+    await page.getByRole("tab", { name: "OpenCode Go", exact: true }).count(),
+    1,
+  );
   // 性价比首选卡片（ADR-0020/0023）：完整榜单至少 1 行、名次徽章从 1 起、夹具存在
   // 「暂无法评估」披露行；不写模型名与具体行数，不钉认证态（夹具重生成后认证与否可能翻转）
   const valueCard = page.locator(".value-pick-card");

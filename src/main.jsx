@@ -2,6 +2,8 @@ import {
   COST_SOURCES,
   SCORE_SOURCES,
   SINGLE_COST_SOURCES,
+  OPENCODE_GO_MONTHLY_PRICE_USD,
+  openCodeGoEquivalentCost,
 } from "../shared/sources.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -45,6 +47,7 @@ import {
 } from "@ant-design/icons";
 import { canonicalCreator } from "../shared/creators.mjs";
 import Chart from "./Chart.jsx";
+import GoPareto from "./GoPareto.jsx";
 import {
   NAMES,
   COSTS,
@@ -81,7 +84,7 @@ import {
 import HistoryDrawer from "./HistoryDrawer.jsx";
 import { decodeShareState, shareHash } from "./share.mjs";
 import "./style.css";
-const PAGES = ["overview", "rankings", "compare", "explore", "sources"];
+const PAGES = ["overview", "rankings", "compare", "explore", "go", "sources"];
 const STATUS_IDLE_MS = 30000;
 const STATUS_ACTIVE_MS = 2000;
 const pageFromHash = () =>
@@ -445,6 +448,77 @@ function App() {
       }),
     [evaluationModels, costSource, activeCostSources],
   );
+  const goAnalysis = useMemo(
+    () => analyze(evaluationModels, { costSource: "opencodego" }),
+    [evaluationModels],
+  );
+  const goCnFrontierIds = useMemo(
+    () =>
+      new Set(
+        pareto(
+          goAnalysis.rows.filter(
+            (row) => row.plottable && isDomesticCreator(row.creator),
+          ),
+        ).map((row) => row.id),
+      ),
+    [goAnalysis.rows],
+  );
+  const goChartRows = useMemo(
+    () =>
+      goAnalysis.rows
+        .filter((row) => row.representatives.opencodego)
+        .map((row) => ({ ...row, cnFrontier: goCnFrontierIds.has(row.id) })),
+    [goAnalysis.rows, goCnFrontierIds],
+  );
+  const goRowsByModelId = useMemo(
+    () => new Map(goChartRows.map((row) => [row.id, row])),
+    [goChartRows],
+  );
+  const goCatalogRows = useMemo(
+    () =>
+      (data?.openCodeGo?.models ?? []).map((entry) => ({
+        ...entry,
+        qualityModel: entry.matchedModelId
+          ? (goRowsByModelId.get(entry.matchedModelId) ?? null)
+          : null,
+      })),
+    [data?.openCodeGo?.models, goRowsByModelId],
+  );
+  const goExportRows = useMemo(
+    () =>
+      goCatalogRows.map((entry) => {
+        const model = entry.qualityModel;
+        const quota = entry.monthlyUsageGo;
+        const cost = openCodeGoEquivalentCost(quota);
+        const validQuota = cost !== null;
+        return {
+          ...(model ?? {}),
+          id: model?.id ?? entry.apiModelId,
+          name: entry.name,
+          creator: model?.creator ?? "",
+          available: model?.available ?? [],
+          representatives: {
+            ...(model?.representatives ?? {}),
+            opencodego: entry,
+          },
+          cost,
+          costCoverage: validQuota ? 1 : 0,
+          costUnit: "Go 月费 / API 标价额度（倍）",
+          frontier: model?.frontier === true,
+          openFrontier: model?.openFrontier === true,
+          reason: !entry.matchedModelId
+            ? entry.matchReason
+            : !validQuota
+              ? quota === 0
+                ? "OpenCode Go 月额度为 0，无法计算等效成本"
+                : Number.isFinite(quota)
+                  ? "OpenCode Go 月额度不是正数，无法计算等效成本"
+                  : "OpenCode Go 未提供正数有限月额度，无法计算等效成本"
+              : (model?.reason ?? ""),
+        };
+      }),
+    [goCatalogRows],
+  );
   // 国产子集前沿：约束型 lens——被国外模型支配、但在「只考虑国产」约束下仍不被国产
   // 模型支配的模型（如 MiMo V2.6 系）。展示层派生（与 openFrontier 的 analyze 字段不同层：
   // 不进 API/CSV，仅探索页图表消费）；口径与 r.frontier 一致——用 plottable 全集、不随
@@ -633,23 +707,33 @@ function App() {
       setTimeout(() => setCopied(false), 2000);
     } else setError("复制失败：请直接复制浏览器地址栏的链接");
   };
-  const current = analysis.rows.find((r) => r.id === selected);
-  // 成本来源只改变成本与前沿，不改变 BT 强度；缓存详情页的四个成本场景，
-  // 避免无关重渲染重复拟合。
+  const detailCostSource = tab === "go" ? "opencodego" : costSource;
+  const current = (tab === "go" ? goAnalysis.rows : analysis.rows).find(
+    (r) => r.id === selected,
+  );
+  // 成本来源只改变成本与前沿，不改变 BT 强度；缓存详情页的成本场景，避免无关重渲染重复拟合。
   const costScenarios = useMemo(() => {
     if (!current) return {};
     return Object.fromEntries(
-      ["composite", "aa", "vals", "livebench"].map((source) => [
+      ["composite", "aa", "vals", "livebench", "opencodego"].map((source) => [
         source,
-        source === costSource
-          ? current
-          : analyze(evaluationModels, {
-              costSource: source,
-              costSources: activeCostSources,
-            }).rows.find((r) => r.id === current.id),
+        source === "opencodego"
+          ? goAnalysis.rows.find((r) => r.id === current.id)
+          : source === detailCostSource
+            ? current
+            : analyze(evaluationModels, {
+                costSource: source,
+                costSources: activeCostSources,
+              }).rows.find((r) => r.id === current.id),
       ]),
     );
-  }, [current, costSource, evaluationModels, activeCostSources]);
+  }, [
+    current,
+    detailCostSource,
+    evaluationModels,
+    activeCostSources,
+    goAnalysis.rows,
+  ]);
   const stale = Object.values(data?.sources ?? {}).filter((s) => s.stale);
   const refresh = async () => {
     setBusy(true);
@@ -990,13 +1074,30 @@ function App() {
           </Button>
           <Button
             icon={<DownloadOutlined aria-hidden="true" />}
-            onClick={() =>
+            onClick={() => {
+              const isGo = tab === "go";
               download(
-                csvExport(tab === "explore" ? rows : analysis.rows, exportMeta),
+                csvExport(
+                  isGo
+                    ? goExportRows
+                    : tab === "explore"
+                      ? rows
+                      : analysis.rows,
+                  isGo
+                    ? {
+                        ...exportMeta,
+                        costSource: "opencodego",
+                        lastRefresh:
+                          data?.openCodeGo?.fetchedAt ?? data?.lastRefresh,
+                        openCodeGoFetchedAt: data?.openCodeGo?.fetchedAt,
+                        scope: `${SCORE_SOURCES.length} 榜 Bradley-Terry 主积分 · OpenCode Go $${OPENCODE_GO_MONTHLY_PRICE_USD}/月；等效成本 = 月费 / 单模型月 API 标价额度${excludeStale ? " · 排除过期 / 失败的评分来源" : ""}`,
+                      }
+                    : exportMeta,
+                ),
                 "text/csv;charset=utf-8",
-                "model-frontier.csv",
-              )
-            }
+                isGo ? "opencode-go-pareto.csv" : "model-frontier.csv",
+              );
+            }}
           >
             导出 CSV
           </Button>
@@ -1009,10 +1110,14 @@ function App() {
               {SCORE_SOURCES.map((s) => s.toUpperCase()).join(" / ")}
             </div>
             <h1 className="text-[29px] leading-[1.4] font-[650] tracking-[-0.035em] my-[10px] max-1180:text-[26px] max-760:text-[23px] max-760:leading-[1.5]">
-              六榜融合，全面认识一个模型
+              {tab === "go"
+                ? "OpenCode Go 额度性价比帕累托"
+                : "六榜融合，全面认识一个模型"}
             </h1>
             <p className="text-[12px] leading-[1.8] text-[#657e8d] m-0 max-760:text-[11px] max-760:leading-[1.9]">
-              综合排行、单榜证据、模型对比与成本前沿。持续发现新模型，重点关注开放权重。
+              {tab === "go"
+                ? `按 $${OPENCODE_GO_MONTHLY_PRICE_USD} 月费和单模型月额度折算等效成本，与六榜主积分对比。`
+                : "综合排行、单榜证据、模型对比与成本前沿。持续发现新模型，重点关注开放权重。"}
             </p>
           </div>
           <div className="refresh-control">
@@ -1075,7 +1180,7 @@ function App() {
               </em>
             </strong>
             <span className="text-[10px] text-[#8b9aa5] max-1180:text-[9px] max-760:text-[8px] max-760:leading-[1.6] max-760:block">
-              来自四站完整数据的并集
+              来自六个评分榜；Go 目录型号不计入
             </span>
           </div>
           <div className="relative border border-line rounded-[12px] bg-surface shadow-card pt-[20px] px-[21px] pb-[17px] max-1180:py-[18px] max-1180:px-[16px] max-760:pt-[16px] max-760:px-[15px] max-760:pb-[15px] max-760:min-w-0">
@@ -1159,6 +1264,11 @@ function App() {
               key: "explore",
               label: "前沿探索",
               icon: <DotChartOutlined aria-hidden="true" />,
+            },
+            {
+              key: "go",
+              label: "OpenCode Go",
+              icon: <RiseOutlined aria-hidden="true" />,
             },
             {
               key: "compare",
@@ -1416,6 +1526,15 @@ function App() {
             </section>
           </>
         )}
+        {tab === "go" && (
+          <GoPareto
+            source={data?.openCodeGo}
+            catalog={goCatalogRows}
+            rows={goChartRows}
+            chartRef={chartRef}
+            onSelect={setSelected}
+          />
+        )}
         {tab === "sources" && (
           <>
             <SourceQuality sources={data?.sources} />
@@ -1504,12 +1623,15 @@ function App() {
               <div className="panel update-notes col-span-full p-[25px] text-[12px] leading-[1.9] text-[#81949f] max-760:p-[21px] max-760:text-[11px]">
                 <h2>自动更新如何工作</h2>
                 <p className="max-w-[1120px]">
-                  本地服务启动后检查缓存，按设置的间隔从三个源站读取。无需 API
-                  key，也无需在聊天中指定模型名称。新模型通过名称规则自动加入；无法确认同一发布版本的名称会分别保留。
+                  本地服务启动后检查缓存，按设置的间隔读取六个评分榜和 OpenCode
+                  Go
+                  公开额度目录。无需登录，也无需在聊天中指定模型名称。评分榜新模型按现有名称规则并入评分集合；Go
+                  目录只提供额度，不会单独创建评分模型。无法确认同一发布版本的名称会分别保留。
                 </p>
                 <p className="max-w-[1120px]">
-                  四站均通过后台 HTTP 读取公开页面、结构化接口、内嵌数据和
-                  CSV，刷新不会启动浏览器。单站失败会保留该站最后一次成功数据并显示原因；不会用空表覆盖。服务关闭、电脑休眠或断网期间不执行抓取，下次启动补更。源站结构或访问策略变化时，适配器可能需要维护。
+                  六个评分榜和 Go 额度目录均通过后台 HTTP
+                  读取公开页面、结构化接口、内嵌数据和
+                  CSV，刷新不会启动浏览器。单项来源失败会保留该项最后一次成功数据并显示原因；不会用空表覆盖。服务关闭、电脑休眠或断网期间不执行抓取，下次启动补更。源站结构或访问策略变化时，适配器可能需要维护。
                 </p>
                 <p className="max-w-[1120px]">
                   开放权重来自 AA 的 isOpenWeights 和 LiveBench 的
@@ -1634,9 +1756,9 @@ function App() {
                   {current.composite?.toFixed(2) ?? "未评分"}
                 </b>
                 （有效覆盖 {current.available.length}{" "}
-                个榜单，覆盖度不参与加分），{COSTS[costSource]}{" "}
+                个榜单，覆盖度不参与加分），{COSTS[detailCostSource]}{" "}
                 <b className="text-[#416775]">
-                  {costFormat(current.cost, costSource)}
+                  {costFormat(current.cost, detailCostSource)}
                 </b>
                 。以下保持 PK
                 主积分不变，只切换成本来源；比较样本仍按当前覆盖门槛选取。
@@ -1666,36 +1788,49 @@ function App() {
                   </tr>
                 </thead>
                 <tbody>
-                  {["composite", "aa", "vals", "livebench"].map((source) => {
-                    const a = costScenarios[source];
-                    return (
-                      <tr key={source}>
-                        <td className="text-left py-[11px] px-[8px] border-b border-[#edf1f4] text-[#63818f] max-760:py-[10px] max-760:px-[5px]">
-                          {source === "composite" ? "综合指数" : NAMES[source]}
-                        </td>
-                        <td className="text-left py-[11px] px-[8px] border-b border-[#edf1f4] text-[#63818f] max-760:py-[10px] max-760:px-[5px]">
-                          {costFormat(a?.cost, source)}
-                        </td>
-                        <td className="text-left py-[11px] px-[8px] border-b border-[#edf1f4] text-[#63818f] max-760:py-[10px] max-760:px-[5px]">
-                          {!a?.plottable
-                            ? a?.rankEligible === false
-                              ? "证据不足"
-                              : "缺分 / 缺成本"
-                            : a.frontier
-                              ? "是"
-                              : "否"}
-                        </td>
-                        <td className="text-left py-[11px] px-[8px] border-b border-[#edf1f4] text-[#63818f] max-760:py-[10px] max-760:px-[5px]">
-                          {!a?.plottable ? "—" : a.openFrontier ? "是" : "否"}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {["composite", "aa", "vals", "livebench", "opencodego"].map(
+                    (source) => {
+                      const a = costScenarios[source];
+                      return (
+                        <tr key={source}>
+                          <td className="text-left py-[11px] px-[8px] border-b border-[#edf1f4] text-[#63818f] max-760:py-[10px] max-760:px-[5px]">
+                            {source === "composite"
+                              ? "综合指数"
+                              : source === "opencodego"
+                                ? "OpenCode Go 等效成本"
+                                : NAMES[source]}
+                          </td>
+                          <td className="text-left py-[11px] px-[8px] border-b border-[#edf1f4] text-[#63818f] max-760:py-[10px] max-760:px-[5px]">
+                            {costFormat(a?.cost, source)}
+                          </td>
+                          <td className="text-left py-[11px] px-[8px] border-b border-[#edf1f4] text-[#63818f] max-760:py-[10px] max-760:px-[5px]">
+                            {!a?.plottable
+                              ? a?.rankEligible === false
+                                ? "证据不足"
+                                : "缺分 / 缺成本"
+                              : a.frontier
+                                ? "是"
+                                : "否"}
+                          </td>
+                          <td className="text-left py-[11px] px-[8px] border-b border-[#edf1f4] text-[#63818f] max-760:py-[10px] max-760:px-[5px]">
+                            {!a?.plottable ? "—" : a.openFrontier ? "是" : "否"}
+                          </td>
+                        </tr>
+                      );
+                    },
+                  )}
                 </tbody>
               </table>
-              <p className="text-[11px] leading-[1.9] text-[#81949d] [overflow-wrap:anywhere]">
-                任务集合和定价快照不同，三个来源的美元任务成本不等价。
-              </p>
+              {tab === "go" ? (
+                <p className="text-[11px] leading-[1.9] text-[#81949d] [overflow-wrap:anywhere]">
+                  Go 等效成本 = $10 月费 ÷ 单模型月 API
+                  标价额度；这是订阅额度折算，不能解释成真实任务账单。源站没有提供有限额度的型号不参与该帕累托计算。
+                </p>
+              ) : (
+                <p className="text-[11px] leading-[1.9] text-[#81949d] [overflow-wrap:anywhere]">
+                  任务集合和定价快照不同，三个来源的美元任务成本不等价。
+                </p>
+              )}
               <h3 className="text-[14px] font-semibold mt-[26px] mb-[14px] text-[#3b5867]">
                 综合成本的可复算明细
               </h3>

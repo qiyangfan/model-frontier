@@ -8,6 +8,7 @@ export const COSTS = {
   aa: "AA 每次任务成本",
   vals: "Vals 每次测试成本",
   livebench: "LiveBench 每次任务成本",
+  opencodego: "OpenCode Go 等效成本（$10 月费 / 单模型月额度）",
 };
 export const MODELDIAL_COST_LABEL = "整轮后端评测估算费用（美元）";
 export const money = (v) => moneyIn(v, "USD");
@@ -27,7 +28,13 @@ export function relativeCost(v) {
   return `${ratio < 0.01 ? Number(ratio.toPrecision(2)) : Number(ratio.toFixed(2))} 倍`;
 }
 export const costFormat = (v, source) =>
-  source === "composite" ? relativeCost(v) : money(v);
+  source === "composite"
+    ? relativeCost(v)
+    : source === "opencodego"
+      ? Number.isFinite(v)
+        ? `${Number(v.toPrecision(3))} 倍`
+        : "未披露"
+      : money(v);
 export const formatTime = (s) =>
   s ? new Date(s).toLocaleString("zh-CN", { hour12: false }) : "尚未获取";
 
