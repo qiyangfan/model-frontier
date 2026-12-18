@@ -30,6 +30,11 @@ export const SOURCE_INFO = {
     url: "https://www.superclueai.com/homepage",
     metric: "通用中文测评总分",
   },
+  opencodego: {
+    url: "https://opencode.ai/inference/go/v1/models",
+    metric: "Go 单模型月 API 标价额度；不含能力评分",
+    catalogOnly: true,
+  },
 };
 // 兜底与 src/presentation.mjs 对齐：新增来源漏配 SOURCE_NAMES 时退回 id，
 // 不至于让前端卡片标题变成空白。
@@ -953,6 +958,52 @@ export async function fetchArena() {
   return parseArena(await parquetReadObjects({ file }));
 }
 
+export function parseOpenCodeGo(payload) {
+  if (payload?.object !== "list" || !Array.isArray(payload.data))
+    throw new Error("OpenCode Go 数据格式变化：模型列表不是 list");
+  const chatModels = payload.data.filter((model) => model?.type === "chat");
+  const rows = chatModels.map((model) => {
+    if (typeof model.id !== "string" || !model.id)
+      throw new Error("OpenCode Go 数据格式变化：chat 模型缺少 ID");
+    const usage = model.go?.monthly_usage;
+    let monthlyUsageGo = null;
+    if (usage !== null && usage !== undefined) {
+      if (typeof usage !== "object" || Array.isArray(usage))
+        throw new Error("OpenCode Go 数据格式变化：monthly_usage 不是对象");
+      const quota = usage.go;
+      if (quota !== null && quota !== undefined) {
+        if (typeof quota !== "number" || !Number.isFinite(quota) || quota < 0)
+          throw new Error("OpenCode Go 数据格式变化：Go 月额度不是非负数");
+        monthlyUsageGo = quota;
+      }
+    }
+    return {
+      name:
+        typeof model.name === "string" && model.name ? model.name : model.id,
+      apiModelId: model.id,
+      canonicalId:
+        typeof model.canonical_id === "string" ? model.canonical_id : null,
+      monthlyUsageGo,
+      url: SOURCE_INFO.opencodego.url,
+    };
+  });
+  if (chatModels.length < 5 || rows.length !== chatModels.length)
+    throw new Error("OpenCode Go 数据不完整：chat 模型不足 5 个");
+  return { rows };
+}
+
+export async function fetchOpenCodeGo() {
+  let payload;
+  try {
+    payload = JSON.parse(await getText(SOURCE_INFO.opencodego.url));
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      throw new Error("OpenCode Go 数据格式变化：响应不是合法 JSON");
+    throw error;
+  }
+  return parseOpenCodeGo(payload);
+}
+
 export const FETCHERS = {
   arena: fetchArena,
   aa: fetchAA,
@@ -960,4 +1011,5 @@ export const FETCHERS = {
   livebench: fetchLivebench,
   modeldial: fetchModelDial,
   superclue: fetchSuperclue,
+  opencodego: fetchOpenCodeGo,
 };

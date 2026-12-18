@@ -28,6 +28,7 @@ test("legacy cache drops retired sources and preserves hourly refresh", async ()
     "arena",
     "livebench",
     "modeldial",
+    "opencodego",
     "superclue",
     "vals",
   ]);
@@ -246,4 +247,86 @@ test("failed Vals price lookup keeps the previous scores and prices", async () =
   assert.equal(source.fetchedAt, before);
   assert.deepEqual(saved.rows, previous);
 });
+test("OpenCode Go catalog stays outside scoring aggregation and keeps stale cache", async () => {
+  const rows = [
+    {
+      name: "Qwen 3.8 Max",
+      apiModelId: "go/qwen-a",
+      canonicalId: null,
+      monthlyUsageGo: 100,
+    },
+    {
+      name: "Qwen-3.8-Max",
+      apiModelId: "go/qwen-b",
+      canonicalId: null,
+      monthlyUsageGo: 90,
+    },
+    {
+      name: "GLM-5.3",
+      apiModelId: "go/glm",
+      canonicalId: "glm-5.3",
+      monthlyUsageGo: 75,
+    },
+    {
+      name: "Unlisted Model",
+      apiModelId: "go/unlisted",
+      canonicalId: null,
+      monthlyUsageGo: null,
+    },
+  ];
+  await writeFile(
+    join(directory, "snapshot.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      sources: {
+        aa: {
+          rows: [
+            { name: "Qwen 3.8 Max", score: 50 },
+            { name: "GLM-5.3", score: 40 },
+          ],
+        },
+        opencodego: {
+          fetchedAt: "2026-12-18T00:00:00.000Z",
+          rows,
+        },
+      },
+      settings: { refreshHours: 6 },
+      lastRefresh: "2026-12-18T00:00:00.000Z",
+    }),
+  );
+  await store.loadState();
+  const data = store.view();
+  assert.equal(data.settings.refreshHours, 6);
+  assert.equal(data.models.length, 2, "目录型号不得加入评分模型集合");
+  const glm = data.models.find((model) => model.name === "GLM-5.3");
+  assert.equal(glm.representatives.opencodego.apiModelId, "go/glm");
+  assert.equal(
+    data.models.find((model) => model.name === "Qwen 3.8 Max").representatives
+      .opencodego,
+    undefined,
+  );
+  assert.equal(data.openCodeGo.count, rows.length);
+  assert.equal(
+    data.openCodeGo.models.filter((row) =>
+      row.matchReason?.includes("多个 Go 型号"),
+    ).length,
+    2,
+  );
+  assert.ok(
+    data.openCodeGo.models.some(
+      (row) => row.apiModelId === "go/unlisted" && !row.matchedModelId,
+    ),
+  );
+
+  await store.refreshSources(["opencodego"], {
+    opencodego: async () => {
+      throw new Error("catalog unavailable");
+    },
+  });
+  const stale = store.view();
+  assert.equal(stale.openCodeGo.count, rows.length);
+  assert.equal(stale.openCodeGo.stale, true);
+  assert.equal(stale.openCodeGo.error, "catalog unavailable");
+});
+
 after(() => rm(directory, { recursive: true, force: true }));

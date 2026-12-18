@@ -174,6 +174,7 @@ try {
     "arena",
     "livebench",
     "modeldial",
+    "opencodego",
     "superclue",
     "vals",
   ]);
@@ -396,7 +397,7 @@ try {
   // 来源卡片数跟着 SCORE_SOURCES 走，加票时这里自动跟着变，不必回来改数字
   assert.equal(
     await page.locator(".source-card").count(),
-    SCORE_SOURCES.length,
+    SCORE_SOURCES.length + 1,
   );
   await page.getByText("703 条源站模型配置", { exact: false }).count();
   await page
@@ -408,6 +409,11 @@ try {
     .locator(".source-card")
     .filter({ hasText: "ModelDial" })
     .getByText("Coding Overall · 工程能力", { exact: true })
+    .waitFor();
+  await page
+    .locator(".source-card")
+    .filter({ hasText: "OpenCode Go" })
+    .getByText("Go 单模型月 API 标价额度；不含能力评分", { exact: true })
     .waitFor();
   const response = await page.request.put(base + "/api/settings", {
     data: { refreshHours: 7 },
@@ -451,6 +457,36 @@ try {
     before,
   );
   assert.equal(idleDataRequests, 0, "空闲轮询不应重复拉取整包数据");
+  await page.getByRole("tab", { name: "OpenCode Go", exact: true }).click();
+  await page
+    .getByRole("heading", {
+      name: "OpenCode Go 额度性价比帕累托",
+      exact: true,
+      level: 1,
+    })
+    .waitFor();
+  await page
+    .getByRole("heading", {
+      name: "Go 额度等效成本 / 六榜质量前沿",
+      exact: true,
+    })
+    .waitFor();
+  await page.locator(".chart-stage").waitFor();
+  await page.getByRole("heading", { name: /^Go 目录型号/ }).waitFor();
+  await page.getByText("月额度为 0，未入图", { exact: true }).waitFor();
+  const goCsvPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出 CSV", exact: true }).click();
+  const goDownload = await goCsvPromise;
+  assert.equal(goDownload.suggestedFilename(), "opencode-go-pareto.csv");
+  const goCsv = await readFile(await goDownload.path(), "utf8");
+  assert.ok(goCsv.includes("OpenCode Go 型号 ID"));
+  assert.ok(
+    goCsv.includes(
+      "OpenCode Go 每月 $10；等效成本 = 月费 / 单模型月 API 标价额度",
+    ),
+  );
+  await page.getByRole("tab", { name: "前沿探索", exact: true }).click();
+  await page.locator("canvas").waitFor();
   await mkdir("test-artifacts", { recursive: true });
   await page.screenshot({ path: "test-artifacts/desktop.png", fullPage: true });
   await page.setViewportSize({ width: 375, height: 812 });

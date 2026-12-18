@@ -34,6 +34,7 @@ import {
   COST_CURRENCY,
   COST_SOURCES,
   SINGLE_COST_SOURCES,
+  OPENCODE_GO_MONTHLY_PRICE_USD,
 } from "../shared/sources.mjs";
 import {
   dominationZoneVisible,
@@ -246,7 +247,8 @@ export default function Chart({
     const chart = chartRef.current;
     if (!chart) return;
     const plot = rows.filter((r) => r.plottable),
-      isRelative = costSource === "composite";
+      isRelative = costSource === "composite",
+      isGoCost = costSource === "opencodego";
     const axisMax = plot.length
       ? Math.max(...plot.map((r) => r.cost)) * 1.4
       : 100;
@@ -469,6 +471,13 @@ export default function Chart({
               (s) =>
                 `<div class="flex justify-between py-[4px] text-[11px] text-[#8295a2]"><span>${esc(NAMES[s])}</span><b class="font-medium tabular-nums text-[#4b6573]">${money(r.representatives[s]?.costTask)}</b></div>`,
             ).join("");
+            const goAllowance = r.representatives.opencodego;
+            const goDetails = isGoCost
+              ? `<div class="mx-[18px] border-t border-t-[#edf1f4] py-[10px] text-[10px] leading-[1.8] text-[#8295a2]">Go 计划月费 $${OPENCODE_GO_MONTHLY_PRICE_USD} · 单模型月额度 ${Number.isFinite(goAllowance?.monthlyUsageGo) ? money(goAllowance.monthlyUsageGo) : "未提供有限额度"} API 标价用量 · 型号 ID ${esc(goAllowance?.apiModelId)}</div>`
+              : "";
+            const costCoverageLabel = isGoCost
+              ? `Go 月额度 ${Number.isFinite(goAllowance?.monthlyUsageGo) ? money(goAllowance.monthlyUsageGo) : "未提供有限额度"}`
+              : `成本 ${r.costCoverage}/${COST_SOURCES.length} 来源`;
             const frontierLabel = frontierShown(r)
               ? "当前曲线前沿"
               : "非当前曲线前沿";
@@ -476,7 +485,7 @@ export default function Chart({
             const dominated = r.dominatedBy?.length
               ? `<div class="mx-[18px] border-t border-t-[#edf1f4] py-[10px] text-[10px] leading-[1.7] text-[#a9635a] whitespace-normal [overflow-wrap:anywhere]">完整模型集中被 ${esc(r.dominatedBy.slice(0, 2).join("、"))}${r.dominatedBy.length > 2 ? ` 等 ${r.dominatedBy.length} 个前沿模型` : ""}同时以更低成本、更高 PK 主积分支配</div>`
               : "";
-            return `<div class="border-b border-b-[#edf1f4] pt-[17px] px-[18px] pb-[13px]"><div class="mb-[6px] text-[10px] text-[#178571]">${r.openWeights === true ? "开放权重" : "闭源 / 开放状态未确认"}</div><strong class="block text-[14px] font-semibold text-[#274354]">${esc(r.name)}</strong><span class="mt-[5px] block text-[10px] text-[#91a1ac]">${esc(r.creator)}</span></div>${overlapHtml}<div class="grid grid-cols-[1fr_1fr] gap-[25px] p-[15px_18px] max-760:gap-[18px]"><div><small class="mb-[6px] block text-[10px] text-[#8c9ca6]">PK 主积分（Elo）</small><b class="text-[19px] font-semibold tabular-nums text-[#244755] max-760:text-[17px]">${r.composite.toFixed(1)}<em class="text-[10px] font-normal not-italic text-[#9babb4]"> · 中位 1000</em></b></div><div><small class="mb-[6px] block text-[10px] text-[#8c9ca6]">${isRelative ? "相对基准成本" : "每次任务成本"}</small><b class="text-[19px] font-semibold tabular-nums text-[#244755] max-760:text-[17px]">${costFormat(r.cost, costSource)}</b></div></div><div class="mx-[18px] border-t border-t-[#edf1f4] py-[11px]"><div class="mb-[8px] text-[9px] text-[#9aabb5]">${SINGLE_COST_SOURCES.length} 站真实任务成本 · USD</div>${dollars}</div>${dominated}<div class="flex flex-wrap justify-between gap-[9px] bg-[#f7faf9] px-[18px] py-[11px] text-[9px] text-[#8a9e96]"><span>有效评分 ${r.available.length} 榜 · 成本 ${r.costCoverage}/${COST_SOURCES.length} 来源</span><strong class="font-medium text-[#21816a]">${frontierLabel}</strong><small class="block w-full text-[9px] text-[#a2b0a9]">点击模型查看配置与原始数据</small></div>`;
+            return `<div class="border-b border-b-[#edf1f4] pt-[17px] px-[18px] pb-[13px]"><div class="mb-[6px] text-[10px] text-[#178571]">${r.openWeights === true ? "开放权重" : "闭源 / 开放状态未确认"}</div><strong class="block text-[14px] font-semibold text-[#274354]">${esc(r.name)}</strong><span class="mt-[5px] block text-[10px] text-[#91a1ac]">${esc(r.creator)}</span></div>${overlapHtml}<div class="grid grid-cols-[1fr_1fr] gap-[25px] p-[15px_18px] max-760:gap-[18px]"><div><small class="mb-[6px] block text-[10px] text-[#8c9ca6]">PK 主积分（Elo）</small><b class="text-[19px] font-semibold tabular-nums text-[#244755] max-760:text-[17px]">${r.composite.toFixed(1)}<em class="text-[10px] font-normal not-italic text-[#9babb4]"> · 中位 1000</em></b></div><div><small class="mb-[6px] block text-[10px] text-[#8c9ca6]">${isRelative ? "相对基准成本" : isGoCost ? "Go 等效成本" : "每次任务成本"}</small><b class="text-[19px] font-semibold tabular-nums text-[#244755] max-760:text-[17px]">${costFormat(r.cost, costSource)}</b></div></div>${goDetails}<div class="mx-[18px] border-t border-b border-[#edf1f4] py-[11px]"><div class="mb-[8px] text-[9px] text-[#9aabb5]">${isGoCost ? "参考任务成本（不参与 Go 等效成本）" : `${SINGLE_COST_SOURCES.length} 站真实任务成本 · USD`}</div>${dollars}</div>${dominated}<div class="flex flex-wrap justify-between gap-[9px] bg-[#f7faf9] px-[18px] py-[11px] text-[9px] text-[#8a9e96]"><span>有效评分 ${r.available.length} 榜 · ${costCoverageLabel}</span><strong class="font-medium text-[#21816a]">${frontierLabel}</strong><small class="block w-full text-[9px] text-[#a2b0a9]">点击模型查看配置与原始数据</small></div>`;
           },
         },
         legend: {
@@ -487,7 +496,11 @@ export default function Chart({
         xAxis: {
           // log10 编码域（见 point()）：端点与刻度都按 10**v 反解成原始成本
           type: "value",
-          name: isRelative ? "相对成本（基准 1 倍）" : "每次任务成本（USD）",
+          name: isRelative
+            ? "相对成本（基准 1 倍）"
+            : isGoCost
+              ? "Go 月费 / API 标价额度（倍）"
+              : "每次任务成本（USD）",
           nameLocation: "middle",
           nameGap: 29,
           nameTextStyle: { color: "#657b8b", fontSize: 11 },
@@ -496,7 +509,9 @@ export default function Chart({
               const raw = 10 ** v;
               return isRelative
                 ? `${Number((raw / 100).toPrecision(2))} 倍`
-                : `$${Number(raw.toPrecision(2))}`;
+                : isGoCost
+                  ? `${Number(raw.toPrecision(3))} 倍`
+                  : `$${Number(raw.toPrecision(2))}`;
             },
             color: "#81929f",
             fontSize: 10,

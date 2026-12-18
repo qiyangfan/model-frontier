@@ -19047,6 +19047,62 @@
       "attemptedAt": null,
       "error": null,
       "stale": false
+    },
+    "opencodego": {
+      "fetchedAt": "2026-12-18T00:00:00.000Z",
+      "rows": [
+        {
+          "name": "Gemini 4 Argon",
+          "apiModelId": "fixture/google/gemini-4-argon",
+          "canonicalId": "google/gemini-4-argon",
+          "monthlyUsageGo": 120,
+          "url": "https://opencode.ai/inference/go/v1/models"
+        },
+        {
+          "name": "GLM-5.3",
+          "apiModelId": "fixture/zhipu/glm-5.3",
+          "canonicalId": "zhipu/glm-5.3",
+          "monthlyUsageGo": 80,
+          "url": "https://opencode.ai/inference/go/v1/models"
+        },
+        {
+          "name": "Grok 4.7",
+          "apiModelId": "fixture/xai/grok-4.7",
+          "canonicalId": "xai/grok-4.7",
+          "monthlyUsageGo": 50,
+          "url": "https://opencode.ai/inference/go/v1/models"
+        },
+        {
+          "name": "GPT-6 Luna",
+          "apiModelId": "fixture/openai/gpt-6-luna",
+          "canonicalId": "openai/gpt-6-luna",
+          "monthlyUsageGo": 100,
+          "url": "https://opencode.ai/inference/go/v1/models"
+        },
+        {
+          "name": "Qwen 3.8 Max",
+          "apiModelId": "fixture/qwen/qwen-3.8-max",
+          "canonicalId": "qwen/qwen-3.8-max",
+          "monthlyUsageGo": 0,
+          "url": "https://opencode.ai/inference/go/v1/models"
+        },
+        {
+          "name": "GPT-6.1 Sol",
+          "apiModelId": "fixture/openai/gpt-6.1-sol",
+          "canonicalId": "openai/gpt-6.1-sol",
+          "monthlyUsageGo": null,
+          "url": "https://opencode.ai/inference/go/v1/models"
+        },
+        {
+          "name": "Fixture Catalog Only Model",
+          "apiModelId": "fixture/unmatched/catalog-only",
+          "canonicalId": null,
+          "monthlyUsageGo": null,
+          "url": "https://opencode.ai/inference/go/v1/models"
+        }
+      ],
+      "error": null,
+      "stale": false
     }
   },
   "settings": {

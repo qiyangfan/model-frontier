@@ -14,6 +14,11 @@ export const SCORE_SOURCES = [
 export const COST_SOURCES = ["aa", "vals", "livebench", "modeldial"];
 // 单站成本视图与预算筛选只使用每次任务的美元成本。ModelDial 披露的是整轮费用（ADR-0029）。
 export const SINGLE_COST_SOURCES = ["aa", "vals", "livebench"];
+export const OPENCODE_GO_MONTHLY_PRICE_USD = 10;
+export const openCodeGoEquivalentCost = (monthlyUsageGo) =>
+  Number.isFinite(monthlyUsageGo) && monthlyUsageGo > 0
+    ? OPENCODE_GO_MONTHLY_PRICE_USD / monthlyUsageGo
+    : null;
 // 各成本来源的原始计价币种，供成本明细和基准中位数展示。
 export const COST_CURRENCY = {
   aa: "USD",
@@ -30,4 +35,5 @@ export const SOURCE_NAMES = {
   arena: "Arena",
   modeldial: "ModelDial",
   superclue: "SuperCLUE",
+  opencodego: "OpenCode Go",
 };
